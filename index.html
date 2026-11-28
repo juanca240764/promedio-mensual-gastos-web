@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JCDC – Promedio Mensual de Gastos</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+  :root{
+    --ink:#182743; --muted:#53627A; --paper:#F1F5FD; --line:#DCE5F3;
+    --analysis:#613AB7; --expense:#B7483D; --expenseBar:#E87360;
+    --income:#215BB8; --balance:#157154; --warning:#9B5C0E; --warningMarker:#F4AE32;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:var(--paper); color:var(--ink); min-height:100vh;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px;}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;}
+  .hidden{display:none !important;}
+  /* Login */
+  #login{max-width:420px;margin:12vh auto;text-align:center;}
+  #login h1{font-size:22px;margin:0 0 6px;}
+  #login p{color:var(--muted);font-size:14px;margin:0 0 20px;}
+  input[type=email], input[type=text], input[type=date]{
+    width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:9px;
+    font-size:15px;color:var(--ink);background:#fff;
+  }
+  input:focus{outline:2px solid var(--analysis);outline-offset:1px;}
+  button{
+    font:inherit;border:none;border-radius:9px;padding:11px 16px;cursor:pointer;
+    font-weight:600;font-size:14px;
+  }
+  .btn-primary{background:var(--analysis);color:#fff;width:100%;margin-top:12px;}
+  .btn-primary:disabled{opacity:.5;cursor:default;}
+  .btn-secondary{background:var(--paper);color:var(--ink);border:1px solid var(--line);}
+  .status{margin-top:14px;font-size:13px;color:var(--muted);min-height:18px;}
+  .status.err{color:var(--expense);}
+  .status.ok{color:var(--balance);}
+
+  /* Header */
+  header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px;}
+  header h2{font-size:32px;margin:0 0 2px;font-weight:700;letter-spacing:-1px;}
+  header .sub{color:var(--muted);font-size:13px;}
+  .sync-row{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:var(--muted);}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--balance);display:inline-block;}
+  select#monthSel{min-width:200px;}
+
+  /* Metrics grid */
+  .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px;}
+  .metric{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;}
+  .metric.hi{background:var(--ink);color:#fff;border-color:var(--ink);}
+  .metric .lbl{font-size:12.5px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;}
+  .metric.hi .lbl{color:#c9d3e6;}
+  .metric .val{font-size:22px;font-weight:700;margin-bottom:4px;}
+  .metric .note{font-size:11.5px;color:var(--muted);}
+  .metric.hi .note{color:#c9d3e6;}
+
+  .row2{display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-bottom:16px;}
+  @media (max-width:860px){.row2{grid-template-columns:1fr;}}
+
+  .cat-row{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:13.5px;}
+  .cat-row .name{flex:1;color:var(--ink);}
+  .cat-row .amt{font-weight:600;white-space:nowrap;}
+  .cat-bar{height:6px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:4px;}
+  .cat-bar > div{height:100%;background:var(--expenseBar);}
+
+  .chart{display:flex;align-items:flex-end;gap:2px;height:140px;margin-top:10px;}
+  .chart .bar{flex:1;background:var(--expenseBar);border-radius:2px 2px 0 0;min-height:2px;position:relative;}
+  .chart .bar.over{background:var(--warningMarker);}
+  .chart-axis{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:4px;}
+
+  .section-title{font-size:14px;font-weight:700;margin:0 0 4px;}
+  .value-line{display:flex;justify-content:space-between;padding:4px 0;font-size:14px;}
+  .value-line.strong{font-weight:700;font-size:15px;}
+  .divider{height:1px;background:var(--line);margin:10px 0;}
+  .field-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0;}
+  .field{display:flex;flex-direction:column;gap:4px;}
+  .field label{font-size:11.5px;color:var(--muted);}
+  .muted{color:var(--muted);font-size:12.5px;}
+
+  footer{margin-top:24px;text-align:center;}
+  footer button{background:none;color:var(--muted);text-decoration:underline;}
+</style>
+</head>
+<body>
+
+<div id="login" class="panel">
+  <h1>JCDC – Promedio Mensual de Gastos</h1>
+  <p>Vista web de solo lectura, sincronizada con Control Diario.</p>
+  <div id="loginForm">
+    <input type="email" id="email" placeholder="tu-email@ejemplo.com" autocomplete="email">
+    <button class="btn-primary" id="sendLink">Enviar enlace de acceso</button>
+  </div>
+  <div id="waiting" class="hidden">
+    <p class="muted">Revisá tu correo y abrí el enlace más reciente. Esta misma pestaña se actualiza sola al volver.</p>
+  </div>
+  <div id="loginStatus" class="status"></div>
+</div>
+
+<div id="app" class="wrap hidden">
+  <header>
+    <div>
+      <h2 id="monthTitle">—</h2>
+      <div class="sub" id="monthSub">—</div>
+      <div class="sync-row hidden" id="syncRow"><span class="dot"></span><span id="syncText"></span></div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <select id="monthSel"></select>
+      <button class="btn-secondary" id="refreshBtn">Actualizar</button>
+    </div>
+  </header>
+
+  <div class="metrics" id="metrics"></div>
+
+  <div class="row2">
+    <div class="panel">
+      <div class="section-title">Gasto diario del mes</div>
+      <div class="chart" id="chart"></div>
+      <div class="chart-axis" id="chartAxis"></div>
+    </div>
+    <div class="panel">
+      <div class="section-title">Por categoría</div>
+      <div id="categories"></div>
+    </div>
+  </div>
+
+  <div class="row2">
+    <div class="panel">
+      <div class="section-title">Comparación con tu base diaria</div>
+      <div class="field-row">
+        <div class="field">
+          <label>Base diaria de referencia</label>
+          <input type="text" id="baseInput" placeholder="$ 0,00" style="width:170px">
+        </div>
+      </div>
+      <div id="baseResult" class="muted">Ingresá una base para compararla con lo que gastaste.</div>
+      <div id="baseExtra"></div>
+    </div>
+    <div class="panel">
+      <div class="section-title">Simulador hasta el cobro</div>
+      <div class="muted" id="simCutoff"></div>
+      <div class="field-row">
+        <div class="field">
+          <label>Gasto estimado por día</label>
+          <input type="text" id="dailyInput" placeholder="$ 0,00" style="width:170px">
+        </div>
+        <div class="field">
+          <label>Fecha de cobro</label>
+          <input type="date" id="paydayInput">
+        </div>
+      </div>
+      <div id="simBody"></div>
+      <div class="muted" style="margin-top:8px">Cuenta desde el día siguiente al corte hasta el día anterior al cobro. Supone que el único gasto es el que ingresás arriba.</div>
+    </div>
+  </div>
+
+  <footer><button id="logoutBtn">Cerrar sesión en este navegador</button></footer>
+</div>
+
+<script>
+// ======================= Supabase =======================
+const SUPABASE_URL = 'https://onqznvuviwwtnlgkheud.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_EWDzlTs5eO1xvIfXdqKaQw_6XplA0zT';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: { flowType: 'pkce', detectSessionInUri: true, persistSession: true, autoRefreshToken: true }
+});
+
+// ======================= Ledger (puerto de ledger.dart) =======================
+const monthNames = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+function calendarDay(d){ return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); }
+function monthKey(d){ return d.getUTCFullYear()*100 + d.getUTCMonth(); }
+function monthName(d){ return `${monthNames[d.getUTCMonth()]} ${d.getUTCFullYear()}`; }
+function pad2(n){ return n.toString().padStart(2,'0'); }
+function shortDate(d){ return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth()+1)}`; }
+function fullDate(d){ return `${shortDate(d)}/${d.getUTCFullYear()}`; }
+function grouped(n){ return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+function money(cents){
+  const neg = cents < 0;
+  const abs = Math.abs(cents);
+  return `${neg ? '−' : ''}$ ${grouped(Math.trunc(abs/100))},${(abs%100).toString().padStart(2,'0')}`;
+}
+function parseAmount(input){
+  const text = (input||'').trim();
+  if(!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(text)) return null;
+  const parts = text.replace(/\./g,'').split(',');
+  const pesos = parseInt(parts[0],10);
+  if(isNaN(pesos) || pesos > 999999999999) return null;
+  const cents = parts.length===2 ? parseInt(parts[1].padEnd(2,'0'),10) : 0;
+  return pesos*100 + cents;
+}
+function averageCents(cents, days){
+  if(days===0) return 0;
+  const q = Math.trunc(cents/days);
+  const r = cents - q*days;
+  return q + (r*2 >= days ? 1 : 0);
+}
+function addDays(d, n){ const r = new Date(d); r.setUTCDate(r.getUTCDate()+n); return r; }
+function daysBetween(a,b){ return Math.round((calendarDay(b) - calendarDay(a)) / 86400000); }
+
+function readDay(value){
+  if(typeof value !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|[Tt ])/.exec(value);
+  if(!m) return null;
+  const year=+m[1], month=+m[2], day=+m[3];
+  if(month<1||month>12||day<1||day>31) return null;
+  const d = new Date(Date.UTC(year, month-1, day));
+  if(d.getUTCFullYear()!==year || d.getUTCMonth()!==month-1 || d.getUTCDate()!==day) return null;
+  return d;
+}
+function wholeCents(value){
+  if(typeof value === 'number' && value > 0 && Number.isInteger(value)) return value;
+  return null;
+}
+function normal(text){
+  const accents='áéíóúüñ', plain='aeiouun';
+  return text.toLowerCase().replace(/[áéíóúüñ]/g, ch => plain[accents.indexOf(ch)]);
+}
+const categoryRules = [
+  ['Ajustes de saldo', /\bajuste de saldo\b/],
+  ['Mascotas', /\b(perr[oa]s?|gat[oa]s?|veterinari\w*|balanceado|mascotas?)\b/],
+  ['Combustible', /\b(nafta|gasoil|combustible|gnc|ypf|shell|axion)\b/],
+  ['Farmacia', /\b(farmacia|remedios?|medicamentos?)\b/],
+  ['Medicina', /\b(medic[oa]|medicina|doctor[ae]?|consulta|dentista|laboratorio)\b/],
+  ['Telefonía', /\b(tuenti|movistar|celular|telefono)\b/],
+  ['Bebidas', /\b(vinos?|cervezas?|gaseosas?)\b/],
+  ['Panadería', /\b(pan|panaderia|medialunas?|bizcochos?)\b/],
+  ['Carnicería', /\b(carnes?|carniceria|asado|milanesas?)\b/],
+  ['Granja', /\b(huevos?|pollo|polleria|pechuga|granja)\b/],
+  ['Frutería y verdulería', /\b(verduleria|veduleria|fruteria|frutas?|verduras?)\b/],
+  ['Fiambrería', /\b(fiambreria|fiambre|jamon|salame)\b/],
+  ['Dietética', /\b(dietetica|frutos secos|avena)\b/],
+  ['Hogar y jardín', /\b(ferreteria|pasto|jardin|limpieza)\b/],
+  ['Almacén', /\b(almacen|supermercado|leche|lacteos|queso|yogur)\b/],
+];
+function inferCategory(desc){
+  const text = normal(desc);
+  for(const [name, re] of categoryRules) if(re.test(text)) return name;
+  return null;
+}
+
+function readBackup(obj){
+  if(!obj || obj.formato !== 'jcdc_control_diario_respaldo' || obj.version !== 1 || !Array.isArray(obj.movements)){
+    throw new Error('El archivo no tiene el formato de respaldo de JCDC Control Diario v1.');
+  }
+  const movements = [];
+  const ids = new Set();
+  obj.movements.forEach((entry, index) => {
+    if(typeof entry !== 'object' || entry===null) throw new Error(`El movimiento ${index+1} no tiene un formato válido.`);
+    const id = entry.id;
+    const day = readDay(entry.date);
+    const cents = wholeCents(entry.amountCents);
+    const income = entry.isIncome;
+    const description = entry.description;
+    if(typeof id!=='string' || !id || ids.has(id) || day===null || cents===null || typeof income!=='boolean' || typeof description!=='string'){
+      throw new Error(`El movimiento ${index+1} tiene datos inválidos o un identificador repetido.`);
+    }
+    ids.add(id);
+    const rawCategory = entry.category;
+    const category = typeof rawCategory === 'string' ? rawCategory.trim() : null;
+    movements.push({day, cents, income, description, category});
+  });
+  movements.sort((a,b)=>a.day-b.day);
+  const declaredStart = readDay(obj.startDate);
+  const exported = readDay(obj.exportado);
+  const today = calendarDay(new Date());
+  let start = declaredStart ?? (movements[0]?.day) ?? exported ?? today;
+  let cutoff = exported ?? (movements[movements.length-1]?.day) ?? start;
+  if(movements.length && movements[0].day < start) start = movements[0].day;
+  if(movements.length && movements[movements.length-1].day > cutoff) cutoff = movements[movements.length-1].day;
+  if(cutoff < start) cutoff = start;
+
+  const openingCandidates = movements.filter(m => m.income && +m.day===+start &&
+    ['entrada','entrada inicial','saldo inicial'].includes(normal(m.description).trim()));
+  const openingEntry = openingCandidates.length===1 ? openingCandidates[0] : null;
+
+  return {
+    movements, start, cutoff,
+    payday: readDay(obj.payDate),
+    dailyBase: wholeCents(obj.dailyBaseCents),
+    openingEntry,
+  };
+}
+
+function buildReports(backup){
+  const expenses = new Map(), incomes = new Map(), categories = new Map(), inferred = new Map();
+  const dk = d => +d;
+  for(const m of backup.movements){
+    const totals = m.income ? incomes : expenses;
+    totals.set(dk(m.day), (totals.get(dk(m.day))||0) + m.cents);
+    if(m.income) continue;
+    const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
+    const hasCategory = m.category && m.category.length>0;
+    const category = hasCategory ? m.category : inferCategory(m.description);
+    if(!hasCategory && category) inferred.set(month, (inferred.get(month)||0)+1);
+    if(!categories.has(month)) categories.set(month, new Map());
+    const cmap = categories.get(month);
+    const key = category || 'Sin categoría';
+    cmap.set(key, (cmap.get(key)||0) + m.cents);
+  }
+
+  let balance = 0;
+  const reports = [];
+  let month = Date.UTC(backup.start.getUTCFullYear(), backup.start.getUTCMonth());
+  const cutoffMonth = Date.UTC(backup.cutoff.getUTCFullYear(), backup.cutoff.getUTCMonth());
+  while(month <= cutoffMonth){
+    const monthDate = new Date(month);
+    const first = monthDate < backup.start ? backup.start : monthDate;
+    const endOfMonth = new Date(Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth()+1, 0));
+    const last = endOfMonth > backup.cutoff ? backup.cutoff : endOfMonth;
+    const days = [];
+    for(let day = first; day <= last; day = addDays(day,1)){
+      days.push({day, expenses: expenses.get(+day)||0, income: incomes.get(+day)||0});
+    }
+    const catMap = categories.get(month);
+    const sortedCategories = catMap ? [...catMap.entries()].sort((a,b)=> b[1]-a[1] || (a[0]<b[0]?-1:1)) : [];
+    const opening = backup.openingEntry;
+    const initialIncome = (opening && opening.day >= first && opening.day <= last) ? opening.cents : 0;
+
+    const expensesTotal = days.reduce((s,d)=>s+d.expenses,0);
+    const incomeTotal = days.reduce((s,d)=>s+d.income,0);
+    const spendingDays = days.filter(d=>d.expenses>0).length;
+    const closingBalance = balance + incomeTotal - expensesTotal;
+    const report = {
+      days, first, last,
+      categories: sortedCategories,
+      inferredCount: inferred.get(month)||0,
+      carriedBalance: balance,
+      oneTimeOpening: initialIncome,
+      expenses: expensesTotal,
+      income: incomeTotal,
+      spendingDays,
+      noSpendDays: days.length - spendingDays,
+      closingBalance,
+      calendarAverage: averageCents(expensesTotal, days.length),
+      spendingAverage: averageCents(expensesTotal, spendingDays),
+      daysAbove: base => days.filter(d=>d.expenses>base).length,
+    };
+    reports.push(report);
+    balance = closingBalance;
+    month = Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth()+1);
+  }
+  return reports;
+}
+
+function paydayProjection(cutoff, payday, balance, dailySpend){
+  const days = Math.max(0, daysBetween(cutoff, payday) - 1);
+  const projectedSpending = days * dailySpend;
+  const projectedBalance = balance - projectedSpending;
+  const dailyAvailable = days===0 ? null : Math.max(0, balance) / days | 0;
+  return {days, projectedSpending, projectedBalance, dailyAvailable};
+}
+
+// ======================= App state =======================
+let currentUser = null, backup = null, reports = [], monthIndex = 0, channel = null;
+
+function showLogin(){
+  document.getElementById('login').classList.remove('hidden');
+  document.getElementById('app').classList.add('hidden');
+}
+function showApp(){
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+}
+function setStatus(msg, kind){
+  const el = document.getElementById('loginStatus');
+  el.textContent = msg || '';
+  el.className = 'status' + (kind ? ' '+kind : '');
+}
+
+async function sendLink(){
+  const email = document.getElementById('email').value.trim();
+  if(!email){ setStatus('Ingresá tu email.', 'err'); return; }
+  document.getElementById('sendLink').disabled = true;
+  setStatus('Enviando...', '');
+  const { error } = await sb.auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: window.location.origin + window.location.pathname, shouldCreateUser: false }
+  });
+  document.getElementById('sendLink').disabled = false;
+  if(error){ setStatus('No se pudo enviar: ' + error.message, 'err'); return; }
+  document.getElementById('loginForm').classList.add('hidden');
+  document.getElementById('waiting').classList.remove('hidden');
+  setStatus('Te mandamos un enlace. Abrilo en esta misma pestaña o en el navegador del mismo dispositivo.', 'ok');
+}
+
+async function fetchEstado(uid){
+  const { data, error } = await sb.from('estado').select('user_id,data').eq('user_id', uid).maybeSingle();
+  if(error) throw error;
+  if(!data) return null;
+  return { ...data.data, formato: 'jcdc_control_diario_respaldo', version: 1, exportado: new Date().toISOString() };
+}
+
+async function loadData(){
+  if(!currentUser) return;
+  try{
+    const obj = await fetchEstado(currentUser.id);
+    if(!obj){
+      document.getElementById('app').innerHTML = '<div class="panel">Todavía no hay datos sincronizados para esta cuenta.</div>';
+      return;
+    }
+    backup = readBackup(obj);
+    reports = buildReports(backup);
+    monthIndex = reports.length - 1;
+    renderAll(new Date());
+    document.getElementById('syncRow').classList.remove('hidden');
+    document.getElementById('syncText').textContent = 'Última sincronización · ' + fullDate(calendarDay(new Date())) + ' ' +
+      new Date().toLocaleTimeString('es-AR');
+  }catch(e){
+    console.error(e);
+    document.getElementById('app').insertAdjacentHTML('afterbegin',
+      `<div class="panel" style="border-color:var(--expense);color:var(--expense);margin-bottom:12px">Error al leer los datos: ${e.message}</div>`);
+  }
+}
+
+function renderAll(){
+  const sel = document.getElementById('monthSel');
+  sel.innerHTML = '';
+  for(let i = reports.length-1; i>=0; i--){
+    const opt = document.createElement('option');
+    opt.value = i; opt.textContent = monthName(reports[i].first);
+    if(i===monthIndex) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  sel.onchange = () => { monthIndex = +sel.value; renderMonth(); };
+  renderMonth();
+}
+
+function renderMonth(){
+  const report = reports[monthIndex];
+  document.getElementById('monthTitle').textContent = monthName(report.first);
+  document.getElementById('monthSub').textContent =
+    `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días de calendario`;
+
+  const m = document.getElementById('metrics');
+  m.innerHTML = '';
+  const metric = (label, value, color, note, hi) => `
+    <div class="metric ${hi?'hi':''}">
+      <div class="lbl">${label}</div>
+      <div class="val" style="${hi?'':'color:'+color}">${value}</div>
+      <div class="note">${note}</div>
+    </div>`;
+  m.insertAdjacentHTML('beforeend', metric('Gastos del mes', money(report.expenses), 'var(--expense)', `${report.spendingDays} días con gastos`));
+  m.insertAdjacentHTML('beforeend', metric('Ingresos del mes', money(report.income), 'var(--income)', report.oneTimeOpening>0?'Incluye la entrada inicial':'Entradas registradas'));
+  m.insertAdjacentHTML('beforeend', metric(`Saldo al ${shortDate(report.last)}`, money(report.closingBalance), report.closingBalance<0?'var(--warning)':'var(--balance)', 'Acumulado desde el inicio', true));
+  m.insertAdjacentHTML('beforeend', metric('Promedio calendario', money(report.calendarAverage), 'var(--analysis)', `Incluye ${report.noSpendDays} días sin gastos`));
+  m.insertAdjacentHTML('beforeend', metric('Promedio días con gastos', report.spendingDays===0?'—':money(report.spendingAverage), 'var(--analysis)', `${report.spendingDays} días con gastos`));
+
+  // chart
+  const base = parseAmount(document.getElementById('baseInput').value);
+  const chart = document.getElementById('chart');
+  const axis = document.getElementById('chartAxis');
+  chart.innerHTML = ''; axis.innerHTML = '';
+  const max = Math.max(1, ...report.days.map(d=>d.expenses));
+  report.days.forEach((d,i) => {
+    const h = Math.max(2, Math.round((d.expenses/max)*130));
+    const over = base!=null && d.expenses > base;
+    const bar = document.createElement('div');
+    bar.className = 'bar' + (over?' over':'');
+    bar.style.height = h+'px';
+    bar.title = `${shortDate(d.day)}: ${money(d.expenses)}`;
+    chart.appendChild(bar);
+  });
+  axis.innerHTML = `<span>${shortDate(report.first)}</span><span>${shortDate(report.last)}</span>`;
+
+  // categories
+  const cats = document.getElementById('categories');
+  cats.innerHTML = '';
+  if(report.categories.length===0){
+    cats.innerHTML = '<div class="muted">Sin gastos categorizados este mes.</div>';
+  } else {
+    const top = report.categories[0][1] || 1;
+    for(const [name, cents] of report.categories){
+      const pct = Math.min(100, Math.round((cents/top)*100));
+      cats.insertAdjacentHTML('beforeend', `
+        <div class="cat-row-wrap">
+          <div class="cat-row"><div class="name">${name}</div><div class="amt" style="color:var(--expense)">${money(cents)}</div></div>
+          <div class="cat-bar"><div style="width:${pct}%"></div></div>
+        </div>`);
+    }
+  }
+
+  renderComparison(report);
+  renderSimulator(report);
+}
+
+function renderComparison(report){
+  const input = document.getElementById('baseInput');
+  const result = document.getElementById('baseResult');
+  const extra = document.getElementById('baseExtra');
+  const base = parseAmount(input.value);
+  if(base==null){
+    result.textContent = 'Ingresá una base para compararla con lo que gastaste.';
+  } else {
+    const diff = report.calendarAverage - base;
+    const above = report.daysAbove(base);
+    result.innerHTML = `<span style="color:var(--warning);font-weight:600">${above} de ${report.days.length} días superaron la base.</span><br>` +
+      (diff===0 ? 'El promedio calendario coincide con la base.' :
+        `El promedio calendario quedó ${money(Math.abs(diff))} ${diff<0?'por debajo':'por encima'} de la base.`);
+  }
+  extra.innerHTML = '';
+  if(report.oneTimeOpening>0){
+    extra.innerHTML = `<div class="divider"></div>
+      <div class="value-line"><span>Entrada inicial</span><span style="color:var(--income)">${money(report.oneTimeOpening)}</span></div>
+      <div class="value-line"><span>Otros ingresos del mes</span><span style="color:var(--income)">${money(report.income - report.oneTimeOpening)}</span></div>`;
+  } else if(report.carriedBalance!==0){
+    extra.innerHTML = `<div class="divider"></div>
+      <div class="value-line"><span>Saldo de meses anteriores</span><span style="color:var(--balance)">${money(report.carriedBalance)}</span></div>`;
+  }
+}
+
+function renderSimulator(report){
+  document.getElementById('simCutoff').textContent = `Desde el saldo del respaldo al ${fullDate(backup.cutoff)}.`;
+  const dailyInput = document.getElementById('dailyInput');
+  const paydayInput = document.getElementById('paydayInput');
+  const body = document.getElementById('simBody');
+  const daily = parseAmount(dailyInput.value);
+  const payStr = paydayInput.value; // yyyy-mm-dd
+  const payday = payStr ? readDay(payStr) : null;
+  const balance = report.closingBalance;
+
+  let html = `<div class="value-line"><span>Saldo al corte</span><span style="color:var(--balance)">${money(balance)}</span></div>`;
+  if(payday && payday > backup.cutoff && daily!=null){
+    const p = paydayProjection(backup.cutoff, payday, balance, daily);
+    html += `<div class="value-line"><span>Días completos hasta el cobro</span><span>${p.days}</span></div>`;
+    html += `<div class="value-line"><span>Gastos proyectados</span><span style="color:var(--expense)">${money(p.projectedSpending)}</span></div>`;
+    if(p.dailyAvailable!=null) html += `<div class="value-line"><span>Disponible por día hasta el cobro</span><span style="color:var(--balance)">${money(p.dailyAvailable)}</span></div>`;
+    html += `<div class="divider"></div><div class="value-line strong"><span>Saldo estimado al cobrar</span><span style="color:${p.projectedBalance<0?'var(--warning)':'var(--balance)'}">${money(p.projectedBalance)}</span></div>`;
+  } else if(payday && payday <= backup.cutoff){
+    html += `<div class="muted">Elegí una fecha de cobro posterior al corte del respaldo.</div>`;
+  }
+  body.innerHTML = html;
+}
+
+// ======================= Events =======================
+document.getElementById('sendLink').addEventListener('click', sendLink);
+document.getElementById('email').addEventListener('keydown', e => { if(e.key==='Enter') sendLink(); });
+document.getElementById('refreshBtn').addEventListener('click', loadData);
+document.getElementById('baseInput').addEventListener('input', () => reports.length && renderMonth());
+document.getElementById('dailyInput').addEventListener('input', () => reports.length && renderSimulator(reports[monthIndex]));
+document.getElementById('paydayInput').addEventListener('input', () => reports.length && renderSimulator(reports[monthIndex]));
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  await sb.auth.signOut();
+  location.reload();
+});
+
+sb.auth.onAuthStateChange((event, session) => {
+  if(session?.user){
+    currentUser = session.user;
+    showApp();
+    loadData();
+    if(!channel){
+      channel = sb.channel('estado-cambios')
+        .on('postgres_changes', { event:'*', schema:'public', table:'estado', filter:`user_id=eq.${currentUser.id}` }, () => loadData())
+        .subscribe();
+    }
+  } else {
+    currentUser = null;
+    showLogin();
+  }
+});
+
+(async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if(session?.user){ currentUser = session.user; showApp(); loadData(); }
+})();
+</script>
+</body>
+</html>
