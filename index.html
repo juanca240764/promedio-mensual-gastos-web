@@ -285,18 +285,28 @@ function readBackup(obj){
 }
 
 function buildReports(backup){
-  const expenses = new Map(), incomes = new Map(), categories = new Map(), inferred = new Map();
+  const expenses = new Map(), incomes = new Map(), categorySpent = new Map(), categoryReturned = new Map(), inferred = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
     const totals = m.income ? incomes : expenses;
     totals.set(dk(m.day), (totals.get(dk(m.day))||0) + m.cents);
-    if(m.income) continue;
     const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
     const hasCategory = m.category && m.category.length>0;
+
+    if(m.income){
+      // Un ingreso con categoría (reintegro, bonificación) se resta de esa
+      // categoría aparte. Un ingreso sin categoría (sueldo, etc.) no se cuenta.
+      if(!hasCategory) continue;
+      if(!categoryReturned.has(month)) categoryReturned.set(month, new Map());
+      const rmap = categoryReturned.get(month);
+      rmap.set(m.category, (rmap.get(m.category)||0) + m.cents);
+      continue;
+    }
+
     const category = hasCategory ? m.category : inferCategory(m.description);
     if(!hasCategory && category) inferred.set(month, (inferred.get(month)||0)+1);
-    if(!categories.has(month)) categories.set(month, new Map());
-    const cmap = categories.get(month);
+    if(!categorySpent.has(month)) categorySpent.set(month, new Map());
+    const cmap = categorySpent.get(month);
     const key = category || 'Sin categoría';
     cmap.set(key, (cmap.get(key)||0) + m.cents);
   }
@@ -314,8 +324,12 @@ function buildReports(backup){
     for(let day = first; day <= last; day = addDays(day,1)){
       days.push({day, expenses: expenses.get(+day)||0, income: incomes.get(+day)||0});
     }
-    const catMap = categories.get(month);
-    const sortedCategories = catMap ? [...catMap.entries()].sort((a,b)=> b[1]-a[1] || (a[0]<b[0]?-1:1)) : [];
+    const spentMap = categorySpent.get(month) || new Map();
+    const returnedMap = categoryReturned.get(month) || new Map();
+    const catNames = new Set([...spentMap.keys(), ...returnedMap.keys()]);
+    const sortedCategories = [...catNames]
+      .map(name => ({ name, cents: spentMap.get(name)||0, returned: returnedMap.get(name)||0 }))
+      .sort((a,b)=> b.cents-a.cents || (a.name<b.name?-1:1));
     const opening = backup.openingEntry;
     const initialIncome = (opening && opening.day >= first && opening.day <= last) ? opening.cents : 0;
 
@@ -471,13 +485,17 @@ function renderMonth(){
   if(report.categories.length===0){
     cats.innerHTML = '<div class="muted">Sin gastos categorizados este mes.</div>';
   } else {
-    const top = report.categories[0][1] || 1;
-    for(const [name, cents] of report.categories){
+    const top = report.categories[0].cents || 1;
+    for(const {name, cents, returned} of report.categories){
       const pct = Math.min(100, Math.round((cents/top)*100));
+      const returnedLine = returned > 0
+        ? `<div class="returned-line" style="color:var(--balance);font-weight:600;font-size:12px;margin-top:2px">Te bonificaron ${money(returned)}</div>`
+        : '';
       cats.insertAdjacentHTML('beforeend', `
         <div class="cat-row-wrap">
           <div class="cat-row"><div class="name">${name}</div><div class="amt" style="color:var(--expense)">${money(cents)}</div></div>
           <div class="cat-bar"><div style="width:${pct}%"></div></div>
+          ${returnedLine}
         </div>`);
     }
   }
