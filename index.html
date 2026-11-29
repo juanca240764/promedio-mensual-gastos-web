@@ -54,6 +54,8 @@
   .headline .hl-label{font-size:13px;font-weight:700;color:#5a4208;margin-bottom:4px;}
   .headline.warn .hl-label{color:#5a1a10;}
   .headline .hl-value{font-size:28px;font-weight:800;color:var(--ink);}
+  .headline .hl-secondary{font-size:15px;font-weight:700;color:#5a4208;margin-top:6px;}
+  .headline.warn .hl-secondary{color:#5a1a10;}
   .headline .hl-note{font-size:12.5px;color:#5a4208;margin-top:4px;}
   .headline.warn .hl-note{color:#5a1a10;}
 
@@ -563,7 +565,8 @@ function renderHeadline(report){
     <div class="hl-value">${warn
         ? `El ${fullDate(payday)} vas a estar ${money(Math.abs(p.projectedBalance))} en rojo`
         : `El ${fullDate(payday)} vas a tener ${money(p.projectedBalance)}`}</div>
-    <div class="hl-note">Calculado con tu promedio real de $ ${amountInput(report.calendarAverage)} por día, hasta el día anterior al cobro (${fullDate(payday)}). Margen para un gasto imprevisto hoy: ${warn?'ninguno':money(p.projectedBalance)}.</div>`;
+    <div class="hl-secondary">Y si no gastás nada más hasta entonces: ${money(report.closingBalance)}</div>
+    <div class="hl-note">Calculado con tu promedio real de $ ${amountInput(report.calendarAverage)} por día, hasta el día anterior al cobro (${fullDate(payday)}). Tu plata va a estar entre esas dos cifras, según cuánto te cuides.</div>`;
 }
 
 function renderComparison(report){
