@@ -489,7 +489,7 @@ function renderMonth(){
     for(const {name, cents, returned} of report.categories){
       const pct = Math.min(100, Math.round((cents/top)*100));
       const returnedLine = returned > 0
-        ? `<div class="returned-line" style="color:var(--balance);font-weight:600;font-size:12px;margin-top:2px">Te bonificaron ${money(returned)}</div>`
+        ? `<div class="returned-line" style="color:var(--balance);font-weight:600;font-size:12px;margin-top:2px">Te bonificaron ${money(returned)} · Gasto neto ${money(cents-returned)}</div>`
         : '';
       cats.insertAdjacentHTML('beforeend', `
         <div class="cat-row-wrap">
