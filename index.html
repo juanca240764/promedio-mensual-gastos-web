@@ -171,6 +171,11 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 const monthNames = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 
 function calendarDay(d){ return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); }
+// Hora actual en el huso horario de Argentina (UTC-3, sin horario de
+// verano), sin importar la zona horaria configurada en el dispositivo o
+// el navegador que esté corriendo la página. Argentina no usa horario de
+// verano desde 2009, así que el desfasaje fijo de -3 horas es seguro.
+function horaArgentina(){ return new Date(Date.now() - 3*3600000); }
 function monthKey(d){ return d.getUTCFullYear()*100 + d.getUTCMonth(); }
 function monthName(d){ return `${monthNames[d.getUTCMonth()]} ${d.getUTCFullYear()}`; }
 function pad2(n){ return n.toString().padStart(2,'0'); }
@@ -265,7 +270,7 @@ function readBackup(obj){
   movements.sort((a,b)=>a.day-b.day);
   const declaredStart = readDay(obj.startDate);
   const exported = readDay(obj.exportado);
-  const today = calendarDay(new Date());
+  const today = calendarDay(horaArgentina());
   let start = declaredStart ?? (movements[0]?.day) ?? exported ?? today;
   let cutoff = exported ?? (movements[movements.length-1]?.day) ?? start;
   if(movements.length && movements[0].day < start) start = movements[0].day;
@@ -404,7 +409,7 @@ async function fetchEstado(uid){
   const { data, error } = await sb.from('estado').select('user_id,data').eq('user_id', uid).maybeSingle();
   if(error) throw error;
   if(!data) return null;
-  return { ...data.data, formato: 'jcdc_control_diario_respaldo', version: 1, exportado: new Date().toISOString() };
+  return { ...data.data, formato: 'jcdc_control_diario_respaldo', version: 1, exportado: horaArgentina().toISOString() };
 }
 
 async function loadData(){
@@ -418,10 +423,10 @@ async function loadData(){
     backup = readBackup(obj);
     reports = buildReports(backup);
     monthIndex = reports.length - 1;
-    renderAll(new Date());
+    renderAll(horaArgentina());
     document.getElementById('syncRow').classList.remove('hidden');
-    document.getElementById('syncText').textContent = 'Última sincronización · ' + fullDate(calendarDay(new Date())) + ' ' +
-      new Date().toLocaleTimeString('es-AR');
+    document.getElementById('syncText').textContent = 'Última sincronización · ' + fullDate(calendarDay(horaArgentina())) + ' ' +
+      new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
   }catch(e){
     console.error(e);
     document.getElementById('app').insertAdjacentHTML('afterbegin',
