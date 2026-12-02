@@ -285,7 +285,9 @@ function readBackup(obj){
     ids.add(id);
     const rawCategory = entry.category;
     const category = typeof rawCategory === 'string' ? rawCategory.trim() : null;
-    movements.push({day, cents, income, description, category});
+    const isFixed = entry.isFixed === true;
+    const isTransfer = entry.isTransfer === true;
+    movements.push({day, cents, income, description, category, isFixed, isTransfer});
   });
   movements.sort((a,b)=>a.day-b.day);
   const declaredStart = readDay(obj.startDate);
@@ -310,11 +312,23 @@ function readBackup(obj){
 }
 
 function buildReports(backup){
-  const expenses = new Map(), incomes = new Map(), categorySpent = new Map(), categoryReturned = new Map(), inferred = new Map();
+  const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
+    incomes = new Map(), categorySpent = new Map(), fixedCategorySpent = new Map(),
+    categoryReturned = new Map(), inferred = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
+    // Una transferencia (pagar una tarjeta, mandar a Balanz, etc.) sale de la
+    // plata disponible pero no es un gasto: no entra en categorias ni en
+    // ningun promedio, solo se resta aparte para el saldo.
+    if(!m.income && m.isTransfer){
+      transfers.set(dk(m.day), (transfers.get(dk(m.day))||0) + m.cents);
+      continue;
+    }
     const totals = m.income ? incomes : expenses;
     totals.set(dk(m.day), (totals.get(dk(m.day))||0) + m.cents);
+    if(!m.income && !m.isFixed){
+      variableExpenses.set(dk(m.day), (variableExpenses.get(dk(m.day))||0) + m.cents);
+    }
     const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
     const hasCategory = m.category && m.category.length>0;
 
@@ -334,6 +348,11 @@ function buildReports(backup){
     const cmap = categorySpent.get(month);
     const key = category || 'Sin categoría';
     cmap.set(key, (cmap.get(key)||0) + m.cents);
+    if(m.isFixed){
+      if(!fixedCategorySpent.has(month)) fixedCategorySpent.set(month, new Map());
+      const fmap = fixedCategorySpent.get(month);
+      fmap.set(key, (fmap.get(key)||0) + m.cents);
+    }
   }
 
   let balance = 0;
@@ -347,7 +366,8 @@ function buildReports(backup){
     const last = endOfMonth > backup.cutoff ? backup.cutoff : endOfMonth;
     const days = [];
     for(let day = first; day <= last; day = addDays(day,1)){
-      days.push({day, expenses: expenses.get(+day)||0, income: incomes.get(+day)||0});
+      days.push({day, expenses: expenses.get(+day)||0, income: incomes.get(+day)||0,
+        variableExpenses: variableExpenses.get(+day)||0});
     }
     const spentMap = categorySpent.get(month) || new Map();
     const returnedMap = categoryReturned.get(month) || new Map();
@@ -355,26 +375,42 @@ function buildReports(backup){
     const sortedCategories = [...catNames]
       .map(name => ({ name, cents: spentMap.get(name)||0, returned: returnedMap.get(name)||0 }))
       .sort((a,b)=> b.cents-a.cents || (a.name<b.name?-1:1));
+    const fixedSpentMap = fixedCategorySpent.get(month) || new Map();
+    const sortedFixedCategories = [...fixedSpentMap.entries()]
+      .map(([name, cents]) => ({ name, cents }))
+      .sort((a,b)=> b.cents-a.cents || (a.name<b.name?-1:1));
     const opening = backup.openingEntry;
     const initialIncome = (opening && opening.day >= first && opening.day <= last) ? opening.cents : 0;
 
     const expensesTotal = days.reduce((s,d)=>s+d.expenses,0);
+    const variableExpensesTotal = days.reduce((s,d)=>s+d.variableExpenses,0);
+    const transfersTotal = [...transfers.entries()]
+      .filter(([day]) => day >= +first && day <= +last)
+      .reduce((s,[,c])=>s+c, 0);
     const incomeTotal = days.reduce((s,d)=>s+d.income,0);
     const spendingDays = days.filter(d=>d.expenses>0).length;
-    const closingBalance = balance + incomeTotal - expensesTotal;
+    const variableSpendingDays = days.filter(d=>d.variableExpenses>0).length;
+    const closingBalance = balance + incomeTotal - expensesTotal - transfersTotal;
     const report = {
       days, first, last,
       categories: sortedCategories,
+      fixedCategories: sortedFixedCategories,
       inferredCount: inferred.get(month)||0,
       carriedBalance: balance,
       oneTimeOpening: initialIncome,
       expenses: expensesTotal,
+      variableExpenses: variableExpensesTotal,
+      fixedExpenses: expensesTotal - variableExpensesTotal,
+      transfers: transfersTotal,
       income: incomeTotal,
       spendingDays,
+      variableSpendingDays,
       noSpendDays: days.length - spendingDays,
       closingBalance,
       calendarAverage: averageCents(expensesTotal, days.length),
       spendingAverage: averageCents(expensesTotal, spendingDays),
+      variableCalendarAverage: averageCents(variableExpensesTotal, days.length),
+      variableSpendingAverage: averageCents(variableExpensesTotal, variableSpendingDays),
       daysAbove: base => days.filter(d=>d.expenses>base).length,
     };
     reports.push(report);
@@ -499,10 +535,23 @@ function renderMonth(){
       <div class="note">${note}</div>
     </div>`;
   m.insertAdjacentHTML('beforeend', metric('Gastos del mes', money(report.expenses), 'var(--expense)', `${report.spendingDays} días con gastos`));
+  if(report.fixedExpenses > 0){
+    const detalle = report.fixedCategories.map(c => `<div class="cat-row"><div class="name">${c.name}</div><div class="amt">${money(c.cents)}</div></div>`).join('');
+    m.insertAdjacentHTML('beforeend', `
+      <div class="metric">
+        <div class="lbl">Gastos fijos del mes</div>
+        <div class="val" style="color:var(--expense)">${money(report.fixedExpenses)}</div>
+        <div class="note">No afecta tu promedio diario</div>
+        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalle}</details>
+      </div>`);
+  } else {
+    m.insertAdjacentHTML('beforeend', metric('Gastos fijos del mes', '—', 'var(--expense)', 'No afecta tu promedio diario'));
+  }
+  m.insertAdjacentHTML('beforeend', metric('Transferencias del mes', report.transfers===0?'—':money(report.transfers), 'var(--expense)', 'Tarjetas, Balanz, etc. · no es gasto'));
   m.insertAdjacentHTML('beforeend', metric(`Ingresos del mes ${eyeButtonHtml()}`, moneyMasked(report.income), 'var(--income)', report.oneTimeOpening>0?'Incluye la entrada inicial':'Entradas registradas'));
   m.insertAdjacentHTML('beforeend', metric(`Saldo al ${shortDate(report.last)}`, money(report.closingBalance), report.closingBalance<0?'var(--warning)':'var(--balance)', 'Acumulado desde el inicio', true));
-  m.insertAdjacentHTML('beforeend', metric('Promedio calendario', money(report.calendarAverage), 'var(--analysis)', `Incluye ${report.noSpendDays} días sin gastos`));
-  m.insertAdjacentHTML('beforeend', metric('Promedio días con gastos', report.spendingDays===0?'—':money(report.spendingAverage), 'var(--analysis)', `${report.spendingDays} días con gastos`));
+  m.insertAdjacentHTML('beforeend', metric('Promedio calendario', money(report.variableCalendarAverage), 'var(--analysis)', report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
+  m.insertAdjacentHTML('beforeend', metric('Promedio días con gastos', report.variableSpendingDays===0?'—':money(report.variableSpendingAverage), 'var(--analysis)', report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
 
   // chart
   const base = parseAmount(document.getElementById('baseInput').value);
@@ -552,12 +601,12 @@ function renderMonth(){
 function renderHeadline(report){
   const el = document.getElementById('headline');
   const payday = backup.payday;
-  if(!payday || payday <= backup.cutoff || report.calendarAverage<=0){
+  if(!payday || payday <= backup.cutoff || report.variableCalendarAverage<=0){
     el.className = 'hidden';
     el.innerHTML = '';
     return;
   }
-  const p = paydayProjection(backup.cutoff, payday, report.closingBalance, report.calendarAverage);
+  const p = paydayProjection(backup.cutoff, payday, report.closingBalance, report.variableCalendarAverage);
   const warn = p.projectedBalance < 0;
   el.className = 'headline' + (warn?' warn':'');
   el.innerHTML = `
@@ -566,7 +615,7 @@ function renderHeadline(report){
         ? `El ${fullDate(payday)} vas a estar ${money(Math.abs(p.projectedBalance))} en rojo`
         : `El ${fullDate(payday)} vas a tener ${money(p.projectedBalance)}`}</div>
     <div class="hl-secondary">Y si no gastás nada más hasta entonces: ${money(report.closingBalance)}</div>
-    <div class="hl-note">Calculado con tu promedio real de $ ${amountInput(report.calendarAverage)} por día, hasta el día anterior al cobro (${fullDate(payday)}). Tu plata va a estar entre esas dos cifras, según cuánto te cuides.</div>`;
+    <div class="hl-note">Calculado con tu promedio real de $ ${amountInput(report.variableCalendarAverage)} por día (sin contar gastos fijos ni transferencias), hasta el día anterior al cobro (${fullDate(payday)}). Tu plata va a estar entre esas dos cifras, según cuánto te cuides.</div>`;
 }
 
 function renderComparison(report){
@@ -577,7 +626,7 @@ function renderComparison(report){
   if(base==null){
     result.textContent = 'Ingresá una base para compararla con lo que gastaste.';
   } else {
-    const diff = report.calendarAverage - base;
+    const diff = report.variableCalendarAverage - base;
     const above = report.daysAbove(base);
     result.innerHTML = `<span style="color:var(--warning);font-weight:600">${above} de ${report.days.length} días superaron la base.</span><br>` +
       (diff===0 ? 'El promedio calendario coincide con la base.' :
@@ -604,7 +653,7 @@ function renderSimulator(report, autofill){
     // Autocompleta con tu promedio real y la fecha de cobro ya cargada en
     // Control Diario, para no tener que escribir nada. Se puede sobrescribir
     // a mano para probar otro escenario.
-    if(!dailyInput.value && report.calendarAverage>0) dailyInput.value = amountInput(report.calendarAverage);
+    if(!dailyInput.value && report.variableCalendarAverage>0) dailyInput.value = amountInput(report.variableCalendarAverage);
     if(!paydayInput.value && backup.payday) paydayInput.value = backup.payday.toISOString().slice(0,10);
   }
   const daily = parseAmount(dailyInput.value);
