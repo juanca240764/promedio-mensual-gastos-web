@@ -314,7 +314,7 @@ function readBackup(obj){
 function buildReports(backup){
   const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
     incomes = new Map(), categorySpent = new Map(), fixedCategorySpent = new Map(),
-    categoryReturned = new Map(), inferred = new Map();
+    categoryReturned = new Map(), inferred = new Map(), transferMovements = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
     // Una transferencia (pagar una tarjeta, mandar a Balanz, etc.) sale de la
@@ -322,6 +322,9 @@ function buildReports(backup){
     // ningun promedio, solo se resta aparte para el saldo.
     if(!m.income && m.isTransfer){
       transfers.set(dk(m.day), (transfers.get(dk(m.day))||0) + m.cents);
+      const tmonth = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
+      if(!transferMovements.has(tmonth)) transferMovements.set(tmonth, []);
+      transferMovements.get(tmonth).push({day: m.day, description: m.description, cents: m.cents});
       continue;
     }
     const totals = m.income ? incomes : expenses;
@@ -391,10 +394,14 @@ function buildReports(backup){
     const spendingDays = days.filter(d=>d.expenses>0).length;
     const variableSpendingDays = days.filter(d=>d.variableExpenses>0).length;
     const closingBalance = balance + incomeTotal - expensesTotal - transfersTotal;
+    const sortedTransferMovements = (transferMovements.get(month) || [])
+      .filter(t => t.day >= first && t.day <= last)
+      .sort((a,b) => +a.day - +b.day);
     const report = {
       days, first, last,
       categories: sortedCategories,
       fixedCategories: sortedFixedCategories,
+      transferMovements: sortedTransferMovements,
       inferredCount: inferred.get(month)||0,
       carriedBalance: balance,
       oneTimeOpening: initialIncome,
@@ -534,20 +541,42 @@ function renderMonth(){
       <div class="val" style="${hi?'':'color:'+color}">${value}</div>
       <div class="note">${note}</div>
     </div>`;
-  m.insertAdjacentHTML('beforeend', metric('Gastos del mes', money(report.expenses), 'var(--expense)', `${report.spendingDays} días con gastos`));
+  {
+    // "Gastos del mes" ya incluye adentro a los gastos fijos: no son dos
+    // cajas separadas, la de fijos es más chica y está DENTRO de esta.
+    const detalleTotal = report.categories.map(c => `<div class="cat-row"><div class="name">${c.name}${report.fixedCategories.some(f=>f.name===c.name)?' <span style="color:var(--muted);font-size:11px">(fijo)</span>':''}</div><div class="amt">${money(c.cents)}</div></div>`).join('')
+      || '<div class="cat-row"><div class="name">Sin movimientos</div></div>';
+    m.insertAdjacentHTML('beforeend', `
+      <div class="metric">
+        <div class="lbl">Gastos del mes</div>
+        <div class="val" style="color:var(--expense)">${money(report.expenses)}</div>
+        <div class="note">${report.spendingDays} días con gastos · incluye los fijos de abajo</div>
+        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleTotal}</details>
+      </div>`);
+  }
   if(report.fixedExpenses > 0){
     const detalle = report.fixedCategories.map(c => `<div class="cat-row"><div class="name">${c.name}</div><div class="amt">${money(c.cents)}</div></div>`).join('');
     m.insertAdjacentHTML('beforeend', `
       <div class="metric">
-        <div class="lbl">Gastos fijos del mes</div>
+        <div class="lbl">↳ de los cuales, fijos</div>
         <div class="val" style="color:var(--expense)">${money(report.fixedExpenses)}</div>
-        <div class="note">No afecta tu promedio diario</div>
+        <div class="note">Ya está incluido en "Gastos del mes" de al lado, no se suma aparte</div>
         <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalle}</details>
       </div>`);
   } else {
-    m.insertAdjacentHTML('beforeend', metric('Gastos fijos del mes', '—', 'var(--expense)', 'No afecta tu promedio diario'));
+    m.insertAdjacentHTML('beforeend', metric('↳ de los cuales, fijos', '—', 'var(--expense)', 'Ya está incluido en "Gastos del mes" de al lado'));
   }
-  m.insertAdjacentHTML('beforeend', metric('Transferencias del mes', report.transfers===0?'—':money(report.transfers), 'var(--expense)', 'Tarjetas, Balanz, etc. · no es gasto'));
+  {
+    const detalleT = report.transferMovements.map(t => `<div class="cat-row"><div class="name">${fullDate(t.day)} · ${t.description||'(sin descripción)'}</div><div class="amt">${money(t.cents)}</div></div>`).join('')
+      || '<div class="cat-row"><div class="name">Sin transferencias este mes</div></div>';
+    m.insertAdjacentHTML('beforeend', `
+      <div class="metric">
+        <div class="lbl">Transferencias del mes</div>
+        <div class="val" style="color:var(--expense)">${report.transfers===0?'—':money(report.transfers)}</div>
+        <div class="note">Tarjetas, Balanz, etc. · plata que cambió de lugar, no es gasto, no se suma a lo de arriba</div>
+        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleT}</details>
+      </div>`);
+  }
   m.insertAdjacentHTML('beforeend', metric(`Ingresos del mes ${eyeButtonHtml()}`, moneyMasked(report.income), 'var(--income)', report.oneTimeOpening>0?'Incluye la entrada inicial':'Entradas registradas'));
   m.insertAdjacentHTML('beforeend', metric(`Saldo al ${shortDate(report.last)}`, money(report.closingBalance), report.closingBalance<0?'var(--warning)':'var(--balance)', 'Acumulado desde el inicio', true));
   m.insertAdjacentHTML('beforeend', metric('Promedio calendario', money(report.variableCalendarAverage), 'var(--analysis)', report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
