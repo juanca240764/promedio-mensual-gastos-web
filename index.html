@@ -601,7 +601,7 @@ function renderMonth(){
 function renderHeadline(report){
   const el = document.getElementById('headline');
   const payday = backup.payday;
-  if(!payday || payday <= backup.cutoff || report.variableCalendarAverage<=0){
+  if(!payday || payday <= backup.cutoff || report.variableCalendarAverage<=0 || report.days.length<5){
     el.className = 'hidden';
     el.innerHTML = '';
     return;
