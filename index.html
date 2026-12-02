@@ -596,26 +596,32 @@ function renderMonth(){
   renderSimulator(report, true);
 }
 
-// Tarjeta grande: "si seguís gastando como veniste, te va a quedar $X" —
-// calculada sola con el promedio calendario real, sin pedirle nada a Juan.
+// Tarjeta grande: compara lo gastado en lo que va del mes contra el mismo
+// tramo del mes pasado. A propósito NO proyecta un número de fin de mes:
+// con poca historia eso es ruido, y estirar un mal día como si fuera la
+// norma solo desalienta. Esto en cambio premia ir gastando menos que antes.
 function renderHeadline(report){
   const el = document.getElementById('headline');
-  const payday = backup.payday;
-  if(!payday || payday <= backup.cutoff || report.variableCalendarAverage<=0 || report.days.length<5){
+  const idx = reports.indexOf(report);
+  const prev = idx > 0 ? reports[idx-1] : null;
+  if(!prev || report.days.length===0){
     el.className = 'hidden';
     el.innerHTML = '';
     return;
   }
-  const p = paydayProjection(backup.cutoff, payday, report.closingBalance, report.variableCalendarAverage);
-  const warn = p.projectedBalance < 0;
-  el.className = 'headline' + (warn?' warn':'');
+  const n = report.days.length;
+  const esteMes = report.days.reduce((s,d)=>s+d.variableExpenses,0);
+  const mesPasado = prev.days.slice(0, n).reduce((s,d)=>s+d.variableExpenses,0);
+  const diff = mesPasado - esteMes; // positivo = gastando menos que el mes pasado
+  const vasMejor = diff >= 0;
+  el.className = 'headline';
   el.innerHTML = `
-    <div class="hl-label">SI SEGUÍS GASTANDO COMO VENÍS…</div>
-    <div class="hl-value">${warn
-        ? `El ${fullDate(payday)} vas a estar ${money(Math.abs(p.projectedBalance))} en rojo`
-        : `El ${fullDate(payday)} vas a tener ${money(p.projectedBalance)}`}</div>
-    <div class="hl-secondary">Y si no gastás nada más hasta entonces: ${money(report.closingBalance)}</div>
-    <div class="hl-note">Calculado con tu promedio real de $ ${amountInput(report.variableCalendarAverage)} por día (sin contar gastos fijos ni transferencias), hasta el día anterior al cobro (${fullDate(payday)}). Tu plata va a estar entre esas dos cifras, según cuánto te cuides.</div>`;
+    <div class="hl-label">COMPARADO CON EL MES PASADO</div>
+    <div class="hl-value">${vasMejor?'💪':'📊'} Llevás gastado ${money(esteMes)} en lo que va del mes</div>
+    <div class="hl-secondary">${vasMejor
+        ? `A esta altura del mes pasado llevabas ${money(diff)} más gastado. ¡Vas mejor!`
+        : `A esta altura del mes pasado llevabas ${money(-diff)} menos gastado.`}</div>
+    <div class="hl-note">Compara tus gastos variables (sin gastos fijos ni transferencias) de los primeros ${n} días de este mes contra los primeros ${n} días del mes pasado.</div>`;
 }
 
 function renderComparison(report){
