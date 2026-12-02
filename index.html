@@ -604,7 +604,7 @@ function renderHeadline(report){
   const el = document.getElementById('headline');
   const idx = reports.indexOf(report);
   const prev = idx > 0 ? reports[idx-1] : null;
-  if(!prev || report.days.length===0){
+  if(!prev || report.days.length<3){
     el.className = 'hidden';
     el.innerHTML = '';
     return;
