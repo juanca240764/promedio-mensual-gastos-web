@@ -287,7 +287,8 @@ function readBackup(obj){
     const category = typeof rawCategory === 'string' ? rawCategory.trim() : null;
     const isFixed = entry.isFixed === true;
     const isTransfer = entry.isTransfer === true;
-    movements.push({day, cents, income, description, category, isFixed, isTransfer});
+    const isAdjustment = entry.isAdjustment === true;
+    movements.push({day, cents, income, description, category, isFixed, isTransfer, isAdjustment});
   });
   movements.sort((a,b)=>a.day-b.day);
   const declaredStart = readDay(obj.startDate);
@@ -299,7 +300,7 @@ function readBackup(obj){
   if(movements.length && movements[movements.length-1].day > cutoff) cutoff = movements[movements.length-1].day;
   if(cutoff < start) cutoff = start;
 
-  const openingCandidates = movements.filter(m => m.income && +m.day===+start &&
+  const openingCandidates = movements.filter(m => m.income && !m.isAdjustment && +m.day===+start &&
     ['entrada','entrada inicial','saldo inicial'].includes(normal(m.description).trim()));
   const openingEntry = openingCandidates.length===1 ? openingCandidates[0] : null;
 
@@ -313,7 +314,8 @@ function readBackup(obj){
 
 function buildReports(backup){
   const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
-    incomes = new Map(), categorySpent = new Map(), fixedCategorySpent = new Map(),
+    incomes = new Map(), incomeAdjustments = new Map(),
+    categorySpent = new Map(), fixedCategorySpent = new Map(),
     categoryReturned = new Map(), inferred = new Map(), transferMovements = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
@@ -333,6 +335,9 @@ function buildReports(backup){
       variableExpenses.set(dk(m.day), (variableExpenses.get(dk(m.day))||0) + m.cents);
     }
     const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
+    if(m.income && m.isAdjustment){
+      incomeAdjustments.set(month, (incomeAdjustments.get(month)||0) + m.cents);
+    }
     const hasCategory = m.category && m.category.length>0;
 
     if(m.income){
@@ -391,6 +396,7 @@ function buildReports(backup){
       .filter(([day]) => day >= +first && day <= +last)
       .reduce((s,[,c])=>s+c, 0);
     const incomeTotal = days.reduce((s,d)=>s+d.income,0);
+    const adjustmentTotal = incomeAdjustments.get(month)||0;
     const spendingDays = days.filter(d=>d.expenses>0).length;
     const variableSpendingDays = days.filter(d=>d.variableExpenses>0).length;
     const closingBalance = balance + incomeTotal - expensesTotal - transfersTotal;
@@ -409,7 +415,8 @@ function buildReports(backup){
       variableExpenses: variableExpensesTotal,
       fixedExpenses: expensesTotal - variableExpensesTotal,
       transfers: transfersTotal,
-      income: incomeTotal,
+      realIncome: incomeTotal - adjustmentTotal,
+      incomeAdjustments: adjustmentTotal,
       spendingDays,
       variableSpendingDays,
       noSpendDays: days.length - spendingDays,
@@ -577,7 +584,10 @@ function renderMonth(){
         <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleT}</details>
       </div>`);
   }
-  m.insertAdjacentHTML('beforeend', metric(`Ingresos del mes ${eyeButtonHtml()}`, moneyMasked(report.income), 'var(--income)', report.oneTimeOpening>0?'Incluye la entrada inicial':'Entradas registradas'));
+  const incomeNote = report.incomeAdjustments>0
+    ? `Excluye ${moneyMasked(report.incomeAdjustments)} de ajustes de saldo`
+    : report.oneTimeOpening>0 ? 'Incluye la entrada inicial' : 'Entradas registradas';
+  m.insertAdjacentHTML('beforeend', metric(`Ingresos del mes ${eyeButtonHtml()}`, moneyMasked(report.realIncome), 'var(--income)', incomeNote));
   m.insertAdjacentHTML('beforeend', metric(`Saldo al ${shortDate(report.last)}`, money(report.closingBalance), report.closingBalance<0?'var(--warning)':'var(--balance)', 'Acumulado desde el inicio', true));
   m.insertAdjacentHTML('beforeend', metric('Promedio calendario', money(report.variableCalendarAverage), 'var(--analysis)', report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
   m.insertAdjacentHTML('beforeend', metric('Promedio días con gastos', report.variableSpendingDays===0?'—':money(report.variableSpendingAverage), 'var(--analysis)', report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
@@ -672,7 +682,7 @@ function renderComparison(report){
   if(report.oneTimeOpening>0){
     extra.innerHTML = `<div class="divider"></div>
       <div class="value-line"><span>Entrada inicial ${eyeBtn}</span><span style="color:var(--income)">${moneyMasked(report.oneTimeOpening)}</span></div>
-      <div class="value-line"><span>Otros ingresos del mes</span><span style="color:var(--income)">${moneyMasked(report.income - report.oneTimeOpening)}</span></div>`;
+      <div class="value-line"><span>Otros ingresos del mes</span><span style="color:var(--income)">${moneyMasked(report.realIncome - report.oneTimeOpening)}</span></div>`;
   } else if(report.carriedBalance!==0){
     extra.innerHTML = `<div class="divider"></div>
       <div class="value-line"><span>Saldo de meses anteriores ${eyeBtn}</span><span style="color:var(--balance)">${moneyMasked(report.carriedBalance)}</span></div>`;
