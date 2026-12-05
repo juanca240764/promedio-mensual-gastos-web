@@ -794,7 +794,7 @@ async function loadData(){
     renderAll();
     document.getElementById('syncRow').classList.remove('hidden');
     document.getElementById('syncText').textContent = 'Última sincronización · ' + fullDate(calendarDay(horaArgentina())) + ' ' +
-      new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
+      new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour12: false, hour: '2-digit', minute: '2-digit' }) + ' hs';
   }catch(_){
     if(solicitud !== diarioSolicitud || currentUser?.id !== uid) return;
     estado.textContent = 'No se pudo actualizar Control Diario.';
