@@ -93,6 +93,7 @@
   .c-saldo.neg{--c1:#F97316;--c2:#C2410C;--c3:#8a2e08;}
   .c-queda{--c1:#22C55E;--c2:#15803D;--c3:#F5B82E;--c4:#FFF3C4;}
   .c-queda.neg{--c1:#EF4444;--c2:#991B1B;--c3:#5f1010;}
+  .c-podes{--c1:#14B8A6;--c2:#0F766E;--c3:#F5B82E;--c4:#FFF3C4;}
   .c-promcal{--c1:#6366F1;--c2:#3730A3;--c3:#262072;}
   .c-promdias{--c1:#EC4899;--c2:#9D174D;--c3:#6e1036;}
   /* Paneles de Gastos Fijos (verde claro) y Tarjetas (frambuesa) */
@@ -876,16 +877,16 @@ function renderMonth(){
     const partes = [];
     if(comp.tarjetas) partes.push(`tarjetas ${MC(comp.tarjetas,'c-queda')}`);
     if(comp.fijos) partes.push(`fijos ${MC(comp.fijos,'c-queda')}`);
-    let porDia = '';
+    m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
+      partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo'));
     if(backup.payday && backup.payday > backup.cutoff){
       const dias = Math.max(0, daysBetween(backup.cutoff, backup.payday) - 1);
-      if(dias > 0) porDia = `<br><b style="font-size:15px">≈ ${MC(Math.max(0,queda)/dias|0,'c-queda')} por día</b> durante ${dias} días hasta el cobro`;
+      if(dias > 0) m.insertAdjacentHTML('beforeend', metric('c-podes', '🎯', 'Podés gastar por día', Math.max(0,queda)/dias|0,
+        `Te queda de verdad ÷ ${dias} días hasta el cobro (${shortDate(backup.payday)})`));
     }
-    m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
-      (partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo') + porDia));
   }
-  m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Promedio calendario', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
-  m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Promedio días con gastos', report.variableSpendingDays===0?null:report.variableSpendingAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
+  m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Gastaste por día (promedio)', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
+  m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Gastaste por día (solo días con gastos)', report.variableSpendingDays===0?null:report.variableSpendingAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
   // Tocar una tarjeta muestra u oculta solo su monto (los desplegables siguen funcionando).
   m.querySelectorAll('.metric').forEach(el => el.addEventListener('click', e => {
     if(e.target.closest('details, a')) return;
