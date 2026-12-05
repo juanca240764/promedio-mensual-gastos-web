@@ -876,8 +876,13 @@ function renderMonth(){
     const partes = [];
     if(comp.tarjetas) partes.push(`tarjetas ${MC(comp.tarjetas,'c-queda')}`);
     if(comp.fijos) partes.push(`fijos ${MC(comp.fijos,'c-queda')}`);
+    let porDia = '';
+    if(backup.payday && backup.payday > backup.cutoff){
+      const dias = Math.max(0, daysBetween(backup.cutoff, backup.payday) - 1);
+      if(dias > 0) porDia = `<br><b style="font-size:15px">≈ ${MC(Math.max(0,queda)/dias|0,'c-queda')} por día</b> durante ${dias} días hasta el cobro`;
+    }
     m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
-      partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo'));
+      (partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo') + porDia));
   }
   m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Promedio calendario', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
   m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Promedio días con gastos', report.variableSpendingDays===0?null:report.variableSpendingAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
@@ -1010,7 +1015,7 @@ function renderSimulator(report, autofill){
     const p = paydayProjection(backup.cutoff, payday, balance, daily);
     html += `<div class="value-line"><span>Días completos hasta el cobro</span><span>${p.days}</span></div>`;
     html += `<div class="value-line"><span>Gastos proyectados</span><span style="color:var(--expense)">${M(p.projectedSpending)}</span></div>`;
-    if(p.dailyAvailable!=null) html += `<div class="value-line"><span>Disponible por día hasta el cobro</span><span style="color:var(--balance)">${M(p.dailyAvailable)}</span></div>`;
+    if(p.dailyAvailable!=null) html += `<div class="value-line"><span>Disponible por día hasta el cobro (ya descontado lo que falta pagar)</span><span style="color:var(--balance)">${M(p.dailyAvailable)}</span></div>`;
     html += `<div class="divider"></div><div class="value-line strong"><span>Saldo estimado al cobrar</span><span style="color:${p.projectedBalance<0?'var(--warning)':'var(--balance)'}">${M(p.projectedBalance)}</span></div>`;
   } else if(payday && payday <= backup.cutoff){
     html += `<div class="muted">Elegí una fecha de cobro posterior al corte del respaldo.</div>`;
