@@ -96,6 +96,15 @@
   footer button{background:none;color:var(--muted);text-decoration:underline;}
   .jcdc-monto{display:block;font-size:22px;margin:8px 0 4px;font-variant-numeric:tabular-nums;}
   .jcdc-fuentes details{margin-top:12px;}
+  .jcdc-fuentes{grid-template-columns:1.15fr 1fr;}
+  @media (max-width:860px){.jcdc-fuentes{grid-template-columns:1fr;}}
+  .jcdc-totales{margin:10px 0 4px;}
+  .jcdc-totales div{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:13px;}
+  .jcdc-totales dd{margin:0;white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;}
+  .jcdc-totales .pagado{color:var(--balance);}
+  .jcdc-totales .estimado{color:var(--warning);}
+  .jcdc-fijos-link{display:inline-block;color:var(--analysis);font-size:12px;margin-top:8px;}
+  #jcdc-gastos-fijos{scroll-margin-top:16px;}
   .jcdc-fuentes summary{cursor:pointer;color:var(--analysis);font-size:13px;}
   .jcdc-fuentes p{margin:10px 0 0;}
   .jcdc-items{list-style:none;margin:6px 0;padding:0;font-size:13px;}
@@ -134,13 +143,13 @@
   <div id="headline" class="hidden"></div>
 
   <div class="row2 jcdc-fuentes">
+    <section class="panel" id="jcdc-gastos-fijos" aria-labelledby="titulo-gastos-fijos" tabindex="-1">
+      <h3 class="section-title" id="titulo-gastos-fijos">Gastos Fijos</h3>
+      <div id="tablero-gastos_fijos" aria-live="polite"></div>
+    </section>
     <section class="panel" aria-labelledby="titulo-tarjetas">
       <h3 class="section-title" id="titulo-tarjetas">Tarjetas</h3>
       <div id="tablero-tarjetas" aria-live="polite"></div>
-    </section>
-    <section class="panel" aria-labelledby="titulo-gastos-fijos">
-      <h3 class="section-title" id="titulo-gastos-fijos">Gastos Fijos</h3>
-      <div id="tablero-gastos_fijos" aria-live="polite"></div>
     </section>
   </div>
 
@@ -482,9 +491,13 @@ function modeloTablero(fila, mes, origen){
   const meses = fila.datos.meses.filter(m => m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m.mes));
   const items = itemsValidos(meses.find(m => m.mes === mes)?.items);
   const pendientes = origen === 'tarjetas' ? itemsValidos(fila.datos.ultimos) : items;
+  const pendientesSinPagar = pendientes.filter(item => item.pagado !== true);
   return {
     items, total: totalItems(items), actualizado: fila.actualizado,
-    pendiente: totalItems(pendientes.filter(item => item.pagado !== true)),
+    pendiente: totalItems(pendientesSinPagar),
+    pagado: totalItems(items.filter(item => item.pagado === true)),
+    confirmado: totalItems(pendientesSinPagar.filter(item => item.estimado !== true)),
+    estimado: totalItems(pendientesSinPagar.filter(item => item.estimado === true)),
     futuros: meses.filter(m => m.mes > mes).sort((a,b) => a.mes.localeCompare(b.mes)).slice(0,3)
       .map(m => ({mes:m.mes, total:totalItems(itemsValidos(m.items))})),
   };
@@ -497,14 +510,31 @@ function elementoTablero(etiqueta, texto, clase){
   return elemento;
 }
 
+function renderTotalesFijos(panel, modelo){
+  panel.append(elementoTablero('strong', money(modelo.total), 'jcdc-monto'));
+  panel.append(elementoTablero('div', 'Total del mes en JCDC Gastos Fijos', 'muted'));
+  const totales = elementoTablero('dl', null, 'jcdc-totales');
+  for(const [nombre, importe, clase] of [
+    ['Pagado', modelo.pagado, 'pagado'],
+    ['Pendiente confirmado', modelo.confirmado, null],
+    ['Pendiente estimado', modelo.estimado, 'estimado'],
+  ]){
+    const fila = elementoTablero('div', null, clase);
+    fila.append(elementoTablero('dt', nombre), elementoTablero('dd', money(importe)));
+    totales.append(fila);
+  }
+  panel.append(totales);
+}
+
 function renderTableroJcdc(dia){
   const fecha = dia ?? horaArgentina();
   const mes = `${fecha.getUTCFullYear()}-${pad2(fecha.getUTCMonth()+1)}`;
   for(const origen of fuentesJcdc){
     const panel = document.getElementById(`tablero-${origen}`);
-    const abiertos = panel.dataset.mes === mes
-      ? Array.from(panel.querySelectorAll('details[open]'), detalle => detalle.dataset.seccion)
-      : [];
+    const mismoMes = panel.dataset.mes === mes;
+    const detalleAnterior = mismoMes ? panel.querySelector('details[data-seccion="mes"]') : null;
+    const proyeccionAbierta = mismoMes && panel.querySelector('details[data-seccion="proyeccion"]')?.open;
+    const esGastoFijo = origen === 'gastos_fijos';
     panel.dataset.mes = mes;
     panel.replaceChildren();
     const modelo = modeloTablero(filasTablero.get(origen), mes, origen);
@@ -514,14 +544,19 @@ function renderTableroJcdc(dia){
       panel.append(elementoTablero('p', aviso, 'muted'));
       continue;
     }
-    panel.append(elementoTablero('strong', money(modelo.pendiente), 'jcdc-monto'));
-    panel.append(elementoTablero('div', origen === 'tarjetas'
-      ? 'Saldo pendiente de los últimos resúmenes' : 'Vencimientos y estimaciones pendientes del mes', 'muted'));
+    if(esGastoFijo){
+      renderTotalesFijos(panel, modelo);
+    } else {
+      panel.append(elementoTablero('strong', money(modelo.pendiente), 'jcdc-monto'));
+      panel.append(elementoTablero('div', 'Saldo pendiente de los últimos resúmenes', 'muted'));
+    }
     if(modelo.items.length){
       const detalle = elementoTablero('details');
       detalle.dataset.seccion = 'mes';
-      detalle.open = abiertos.includes('mes');
-      detalle.append(elementoTablero('summary', `Detalle del mes · ${money(modelo.total)}`));
+      detalle.open = detalleAnterior?.open ?? esGastoFijo;
+      detalle.append(elementoTablero('summary', esGastoFijo
+        ? `Detalle del mes · ${modelo.items.length} conceptos`
+        : `Detalle del mes · ${money(modelo.total)}`));
       const lista = elementoTablero('ul', null, 'jcdc-items');
       for(const item of modelo.items){
         const estado = item.pagado === true ? 'Pagado' : item.estimado ? 'Estimado' : 'Pendiente';
@@ -539,7 +574,7 @@ function renderTableroJcdc(dia){
     if(modelo.futuros.length){
       const proyeccion = elementoTablero('details');
       proyeccion.dataset.seccion = 'proyeccion';
-      proyeccion.open = abiertos.includes('proyeccion');
+      proyeccion.open = proyeccionAbierta === true;
       proyeccion.append(elementoTablero('summary','Próximos meses'));
       const lista = elementoTablero('ul', null, 'jcdc-items');
       for(const m of modelo.futuros){
@@ -736,17 +771,16 @@ function renderMonth(){
         <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleTotal}</details>
       </div>`);
   }
-  if(report.fixedExpenses > 0){
+  {
     const detalle = report.fixedCategories.map(c => `<div class="cat-row"><div class="name">${c.name}</div><div class="amt">${money(c.cents)}</div></div>`).join('');
     m.insertAdjacentHTML('beforeend', `
       <div class="metric">
-        <div class="lbl">↳ de los cuales, fijos</div>
+        <div class="lbl">Gastos fijos registrados</div>
         <div class="val" style="color:var(--expense)">${money(report.fixedExpenses)}</div>
-        <div class="note">Ya está incluido en "Gastos del mes" de al lado, no se suma aparte</div>
-        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalle}</details>
+        <div class="note">Marcados como fijos en Control Diario e incluidos en Gastos del mes.</div>
+        ${detalle ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver registros de Control Diario</summary>${detalle}</details>` : ''}
+        <a class="jcdc-fijos-link" href="#jcdc-gastos-fijos">Ver JCDC Gastos Fijos</a>
       </div>`);
-  } else {
-    m.insertAdjacentHTML('beforeend', metric('↳ de los cuales, fijos', '—', 'var(--expense)', 'Ya está incluido en "Gastos del mes" de al lado'));
   }
   {
     const detalleT = report.transferMovements.map(t => `<div class="cat-row"><div class="name">${fullDate(t.day)} · ${t.description||'(sin descripción)'}</div><div class="amt">${money(t.cents)}</div></div>`).join('')
