@@ -880,9 +880,12 @@ function renderMonth(){
     m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
       partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo'));
     if(backup.payday && backup.payday > backup.cutoff){
-      const dias = Math.max(0, daysBetween(backup.cutoff, backup.payday) - 1);
+      // Cuenta desde hoy (incluido) hasta el día anterior al cobro.
+      const h = horaArgentina();
+      const hoy = new Date(Date.UTC(h.getUTCFullYear(), h.getUTCMonth(), h.getUTCDate()));
+      const dias = Math.max(0, daysBetween(hoy, backup.payday));
       if(dias > 0) m.insertAdjacentHTML('beforeend', metric('c-podes', '🎯', 'Podés gastar por día', Math.max(0,queda)/dias|0,
-        `Te queda de verdad ÷ ${dias} días hasta el cobro (${shortDate(backup.payday)})`));
+        `Te queda de verdad ÷ ${dias} días (de hoy al ${shortDate(new Date(backup.payday.getTime()-86400000))}, cobrás el ${shortDate(backup.payday)})`));
     }
   }
   m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Gastaste por día (promedio)', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
