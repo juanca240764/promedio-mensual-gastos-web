@@ -94,13 +94,20 @@
 
   footer{margin-top:24px;text-align:center;}
   footer button{background:none;color:var(--muted);text-decoration:underline;}
+  .jcdc-monto{display:block;font-size:22px;margin:8px 0 4px;font-variant-numeric:tabular-nums;}
+  .jcdc-fuentes details{margin-top:12px;}
+  .jcdc-fuentes summary{cursor:pointer;color:var(--analysis);font-size:13px;}
+  .jcdc-fuentes p{margin:10px 0 0;}
+  .jcdc-items{list-style:none;margin:6px 0;padding:0;font-size:13px;}
+  .jcdc-items li{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:6px 0;}
+  .jcdc-items strong{white-space:nowrap;font-variant-numeric:tabular-nums;}
 </style>
 </head>
 <body>
 
 <div id="login" class="panel">
   <h1>JCDC – Promedio Mensual de Gastos</h1>
-  <p>Vista web de solo lectura, sincronizada con Control Diario.</p>
+  <p>Consultá Control Diario, Tarjetas y Gastos Fijos con tu cuenta JCDC.</p>
   <div id="loginForm">
     <input type="email" id="email" placeholder="tu-email@ejemplo.com" autocomplete="email">
     <button class="btn-primary" id="sendLink">Enviar enlace de acceso</button>
@@ -126,6 +133,19 @@
 
   <div id="headline" class="hidden"></div>
 
+  <div class="row2 jcdc-fuentes">
+    <section class="panel" aria-labelledby="titulo-tarjetas">
+      <h3 class="section-title" id="titulo-tarjetas">Tarjetas</h3>
+      <div id="tablero-tarjetas" aria-live="polite"></div>
+    </section>
+    <section class="panel" aria-labelledby="titulo-gastos-fijos">
+      <h3 class="section-title" id="titulo-gastos-fijos">Gastos Fijos</h3>
+      <div id="tablero-gastos_fijos" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <div id="diario-estado" class="panel hidden" role="status"></div>
+  <div id="diario-informes" class="hidden">
   <div class="metrics" id="metrics"></div>
 
   <div class="row2">
@@ -168,6 +188,8 @@
       <div id="simBody"></div>
       <div class="muted" style="margin-top:8px">Cuenta desde el día siguiente al corte hasta el día anterior al cobro. Supone que el único gasto es el que ingresás arriba.</div>
     </div>
+  </div>
+
   </div>
 
   <footer><button id="logoutBtn">Cerrar sesión en este navegador</button></footer>
@@ -444,6 +466,121 @@ function paydayProjection(cutoff, payday, balance, dailySpend){
 
 // ======================= App state =======================
 let currentUser = null, backup = null, reports = [], monthIndex = 0, channel = null;
+let diarioCuenta = null, diarioSolicitud = 0;
+
+const fuentesJcdc = ['tarjetas', 'gastos_fijos'];
+let cuentaTablero = null, filasTablero = new Map(), solicitudTablero = 0;
+let estadoTablero = 'cargando';
+
+const totalItems = items => items.reduce((suma, item) => suma + item.centavos, 0);
+const itemsValidos = items => Array.isArray(items)
+  ? items.filter(item => item && typeof item.nombre === 'string' && Number.isSafeInteger(item.centavos))
+  : [];
+
+function modeloTablero(fila, mes, origen){
+  if(fila?.datos?.version !== 1 || !Array.isArray(fila.datos.meses)) return null;
+  const meses = fila.datos.meses.filter(m => m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m.mes));
+  const items = itemsValidos(meses.find(m => m.mes === mes)?.items);
+  const pendientes = origen === 'tarjetas' ? itemsValidos(fila.datos.ultimos) : items;
+  return {
+    items, total: totalItems(items), actualizado: fila.actualizado,
+    pendiente: totalItems(pendientes.filter(item => item.pagado !== true)),
+    futuros: meses.filter(m => m.mes > mes).sort((a,b) => a.mes.localeCompare(b.mes)).slice(0,3)
+      .map(m => ({mes:m.mes, total:totalItems(itemsValidos(m.items))})),
+  };
+}
+
+function elementoTablero(etiqueta, texto, clase){
+  const elemento = document.createElement(etiqueta);
+  if(clase) elemento.className = clase;
+  if(texto != null) elemento.textContent = texto;
+  return elemento;
+}
+
+function renderTableroJcdc(dia){
+  const fecha = dia ?? horaArgentina();
+  const mes = `${fecha.getUTCFullYear()}-${pad2(fecha.getUTCMonth()+1)}`;
+  for(const origen of fuentesJcdc){
+    const panel = document.getElementById(`tablero-${origen}`);
+    const abiertos = panel.dataset.mes === mes
+      ? Array.from(panel.querySelectorAll('details[open]'), detalle => detalle.dataset.seccion)
+      : [];
+    panel.dataset.mes = mes;
+    panel.replaceChildren();
+    const modelo = modeloTablero(filasTablero.get(origen), mes, origen);
+    if(!modelo){
+      const aviso = estadoTablero === 'error' ? 'No se pudo consultar esta fuente.'
+        : estadoTablero === 'cargando' ? 'Consultando la nube…' : 'Todavía no hay un resumen sincronizado.';
+      panel.append(elementoTablero('p', aviso, 'muted'));
+      continue;
+    }
+    panel.append(elementoTablero('strong', money(modelo.pendiente), 'jcdc-monto'));
+    panel.append(elementoTablero('div', origen === 'tarjetas'
+      ? 'Saldo pendiente de los últimos resúmenes' : 'Vencimientos y estimaciones pendientes del mes', 'muted'));
+    if(modelo.items.length){
+      const detalle = elementoTablero('details');
+      detalle.dataset.seccion = 'mes';
+      detalle.open = abiertos.includes('mes');
+      detalle.append(elementoTablero('summary', `Detalle del mes · ${money(modelo.total)}`));
+      const lista = elementoTablero('ul', null, 'jcdc-items');
+      for(const item of modelo.items){
+        const estado = item.pagado === true ? 'Pagado' : item.estimado ? 'Estimado' : 'Pendiente';
+        const fecha = readDay(item.fecha);
+        const li = elementoTablero('li');
+        li.append(elementoTablero('span', [item.nombre, fecha && shortDate(fecha), estado].filter(Boolean).join(' · ')));
+        li.append(elementoTablero('strong', money(item.centavos)));
+        lista.append(li);
+      }
+      detalle.append(lista);
+      panel.append(detalle);
+    } else {
+      panel.append(elementoTablero('p','No hay registros en el mes elegido.','muted'));
+    }
+    if(modelo.futuros.length){
+      const proyeccion = elementoTablero('details');
+      proyeccion.dataset.seccion = 'proyeccion';
+      proyeccion.open = abiertos.includes('proyeccion');
+      proyeccion.append(elementoTablero('summary','Próximos meses'));
+      const lista = elementoTablero('ul', null, 'jcdc-items');
+      for(const m of modelo.futuros){
+        const li = elementoTablero('li');
+        li.append(elementoTablero('span',monthName(readDay(`${m.mes}-01`))));
+        li.append(elementoTablero('strong',money(m.total)));
+        lista.append(li);
+      }
+      proyeccion.append(lista);
+      panel.append(proyeccion);
+    }
+    const actualizacion = new Date(modelo.actualizado);
+    if(Number.isFinite(+actualizacion)){
+      panel.append(elementoTablero('p', `Actualizado ${actualizacion.toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'})}`, 'muted'));
+    }
+  }
+}
+
+async function cargarTableroJcdc(){
+  const uid = currentUser?.id ?? null;
+  if(uid !== cuentaTablero){
+    cuentaTablero = uid;
+    filasTablero = new Map();
+    estadoTablero = 'cargando';
+    renderTableroJcdc(reports[monthIndex]?.first);
+  }
+  const solicitud = ++solicitudTablero;
+  if(!uid) return;
+  try{
+    const {data,error} = await sb.from('jcdc_tablero').select('origen,datos,actualizado').eq('user_id',uid);
+    if(error) throw error;
+    if(solicitud !== solicitudTablero || currentUser?.id !== uid) return;
+    filasTablero = new Map((data ?? []).filter(r => fuentesJcdc.includes(r.origen)).map(r => [r.origen,r]));
+    estadoTablero = 'listo';
+  }catch(_){
+    if(solicitud !== solicitudTablero || currentUser?.id !== uid) return;
+    estadoTablero = 'error';
+  }
+  renderTableroJcdc(reports[monthIndex]?.first);
+}
+
 
 // Ocultar las cifras de entradas/ingresos (como el "ojito" de las apps de bancos).
 let incomeHidden = false;
@@ -500,24 +637,61 @@ async function fetchEstado(uid){
 }
 
 async function loadData(){
-  if(!currentUser) return;
+  const uid = currentUser?.id;
+  if(!uid) return;
+  const estado = document.getElementById('diario-estado');
+  const informes = document.getElementById('diario-informes');
+  if(diarioCuenta !== uid){
+    diarioCuenta = uid;
+    reports = [];
+    monthIndex = 0;
+    backup = null;
+    informes.classList.add('hidden');
+    document.getElementById('syncRow').classList.add('hidden');
+    document.getElementById('headline').classList.add('hidden');
+    document.getElementById('monthSel').replaceChildren();
+    document.getElementById('monthTitle').textContent = monthName(horaArgentina());
+    document.getElementById('monthSub').textContent = '';
+    estado.textContent = 'Consultando Control Diario…';
+    estado.classList.remove('hidden');
+  }
+  void cargarTableroJcdc();
+  const solicitud = ++diarioSolicitud;
+  const mesAnterior = reports[monthIndex]?.first;
   try{
-    const obj = await fetchEstado(currentUser.id);
-    if(!obj){
-      document.getElementById('app').innerHTML = '<div class="panel">Todavía no hay datos sincronizados para esta cuenta.</div>';
+    const obj = await fetchEstado(uid);
+    if(solicitud !== diarioSolicitud || currentUser?.id !== uid) return;
+    const nuevoRespaldo = obj ? readBackup(obj) : null;
+    const informesNuevos = nuevoRespaldo ? buildReports(nuevoRespaldo) : [];
+    if(!informesNuevos.length){
+      reports = [];
+      monthIndex = 0;
+      backup = null;
+      informes.classList.add('hidden');
+      document.getElementById('monthTitle').textContent = monthName(horaArgentina());
+      document.getElementById('monthSub').textContent = '';
+      document.getElementById('monthSel').replaceChildren();
+      document.getElementById('syncRow').classList.add('hidden');
+      document.getElementById('headline').classList.add('hidden');
+      estado.textContent = 'Todavía no hay movimientos de Control Diario en esta cuenta.';
+      estado.classList.remove('hidden');
+      renderTableroJcdc();
       return;
     }
-    backup = readBackup(obj);
-    reports = buildReports(backup);
-    monthIndex = reports.length - 1;
-    renderAll(horaArgentina());
+    backup = nuevoRespaldo;
+    reports = informesNuevos;
+    const anterior = reports.findIndex(r => +r.first === +mesAnterior);
+    monthIndex = anterior >= 0 ? anterior : reports.length - 1;
+    estado.classList.add('hidden');
+    informes.classList.remove('hidden');
+    renderAll();
     document.getElementById('syncRow').classList.remove('hidden');
     document.getElementById('syncText').textContent = 'Última sincronización · ' + fullDate(calendarDay(horaArgentina())) + ' ' +
       new Date().toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
-  }catch(e){
-    console.error(e);
-    document.getElementById('app').insertAdjacentHTML('afterbegin',
-      `<div class="panel" style="border-color:var(--expense);color:var(--expense);margin-bottom:12px">Error al leer los datos: ${e.message}</div>`);
+  }catch(_){
+    if(solicitud !== diarioSolicitud || currentUser?.id !== uid) return;
+    estado.textContent = 'No se pudo actualizar Control Diario.';
+    estado.classList.remove('hidden');
   }
 }
 
@@ -536,6 +710,7 @@ function renderAll(){
 
 function renderMonth(){
   const report = reports[monthIndex];
+  renderTableroJcdc(report.first);
   document.getElementById('monthTitle').textContent = monthName(report.first);
   document.getElementById('monthSub').textContent =
     `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días de calendario`;
@@ -731,26 +906,37 @@ document.getElementById('logoutBtn').addEventListener('click', async () => {
   location.reload();
 });
 
-sb.auth.onAuthStateChange((event, session) => {
-  if(session?.user){
-    currentUser = session.user;
+const refrescoTablero = () => {
+  if(currentUser && !document.hidden) void cargarTableroJcdc();
+};
+setInterval(refrescoTablero, 60000);
+document.addEventListener('visibilitychange', refrescoTablero);
+
+sb.auth.onAuthStateChange((_evento, session) => {
+  const usuario = session?.user ?? null;
+  const cambio = (currentUser?.id ?? null) !== (usuario?.id ?? null);
+  currentUser = usuario;
+  if(cambio && channel){
+    const anterior = channel;
+    channel = null;
+    setTimeout(() => sb.removeChannel(anterior), 0);
+  }
+  if(usuario){
     showApp();
-    loadData();
-    if(!channel){
-      channel = sb.channel('estado-cambios')
-        .on('postgres_changes', { event:'*', schema:'public', table:'estado', filter:`user_id=eq.${currentUser.id}` }, () => loadData())
+    if(!cambio) return;
+    setTimeout(() => {
+      if(currentUser?.id !== usuario.id) return;
+      void loadData();
+      channel = sb.channel(`estado-cambios-${usuario.id}`)
+        .on('postgres_changes', { event:'*', schema:'public', table:'estado', filter:`user_id=eq.${usuario.id}` }, loadData)
         .subscribe();
-    }
+    }, 0);
   } else {
-    currentUser = null;
+    diarioCuenta = null;
+    if(cambio) void cargarTableroJcdc();
     showLogin();
   }
 });
-
-(async () => {
-  const { data: { session } } = await sb.auth.getSession();
-  if(session?.user){ currentUser = session.user; showApp(); loadData(); }
-})();
 </script>
 </body>
 </html>
