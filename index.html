@@ -91,6 +91,8 @@
   .c-ingresos{--c1:#0EA5E9;--c2:#0369A1;--c3:#024e78;}
   .c-saldo{--c1:#10B981;--c2:#047857;--c3:#035a41;}
   .c-saldo.neg{--c1:#F97316;--c2:#C2410C;--c3:#8a2e08;}
+  .c-queda{--c1:#22C55E;--c2:#15803D;--c3:#F5B82E;--c4:#FFF3C4;}
+  .c-queda.neg{--c1:#EF4444;--c2:#991B1B;--c3:#5f1010;}
   .c-promcal{--c1:#6366F1;--c2:#3730A3;--c3:#262072;}
   .c-promdias{--c1:#EC4899;--c2:#9D174D;--c3:#6e1036;}
   /* Paneles de Gastos Fijos (verde claro) y Tarjetas (frambuesa) */
@@ -538,6 +540,25 @@ function modeloTablero(fila, mes, origen){
   };
 }
 
+// Lo que todavía falta pagar desde el banco en el mes: gastos fijos sin pagar
+// (sin las suscripciones de Lemon, que ya salieron al transferir a Lemon) más
+// el saldo pendiente de las tarjetas. Solo para el mes en curso.
+function compromisosDelMes(dia){
+  const hoy = horaArgentina();
+  const mesHoy = `${hoy.getUTCFullYear()}-${pad2(hoy.getUTCMonth()+1)}`;
+  const f = dia ?? hoy;
+  if(`${f.getUTCFullYear()}-${pad2(f.getUTCMonth()+1)}` !== mesHoy) return null;
+  const gf = filasTablero.get('gastos_fijos'), tj = filasTablero.get('tarjetas');
+  if(!gf && !tj) return null;
+  let fijos = 0;
+  if(gf?.datos?.version === 1 && Array.isArray(gf.datos.meses)){
+    const items = itemsValidos(gf.datos.meses.find(m => m && m.mes === mesHoy)?.items);
+    fijos = totalItems(items.filter(i => i.pagado !== true && i.tipo !== 'suscripcion'));
+  }
+  const tarjetas = tj ? (modeloTablero(tj, mesHoy, 'tarjetas')?.pendiente ?? 0) : 0;
+  return {fijos, tarjetas, total: fijos + tarjetas};
+}
+
 function elementoTablero(etiqueta, texto, clase){
   const elemento = document.createElement(etiqueta);
   if(clase) elemento.className = clase;
@@ -654,7 +675,7 @@ async function cargarTableroJcdc(){
     if(solicitud !== solicitudTablero || currentUser?.id !== uid) return;
     estadoTablero = 'error';
   }
-  renderTableroJcdc(reports[monthIndex]?.first);
+  if(reports.length) renderMonth(); else renderTableroJcdc();
 }
 
 
@@ -849,6 +870,15 @@ function renderMonth(){
     : report.oneTimeOpening>0 ? 'Incluye la entrada inicial' : 'Entradas registradas';
   m.insertAdjacentHTML('beforeend', metric('c-ingresos', '↙️', 'Ingresos del mes', report.realIncome, incomeNote));
   m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰', `Saldo al ${shortDate(report.last)}`, report.closingBalance, 'Acumulado desde el inicio'));
+  const comp = compromisosDelMes(report.first);
+  if(comp){
+    const queda = report.closingBalance - comp.total;
+    const partes = [];
+    if(comp.tarjetas) partes.push(`tarjetas ${MC(comp.tarjetas,'c-queda')}`);
+    if(comp.fijos) partes.push(`fijos ${MC(comp.fijos,'c-queda')}`);
+    m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
+      partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo'));
+  }
   m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Promedio calendario', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
   m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Promedio días con gastos', report.variableSpendingDays===0?null:report.variableSpendingAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
   // Tocar una tarjeta muestra u oculta solo su monto (los desplegables siguen funcionando).
@@ -969,9 +999,13 @@ function renderSimulator(report, autofill){
   const daily = parseAmount(dailyInput.value);
   const payStr = paydayInput.value; // yyyy-mm-dd
   const payday = payStr ? readDay(payStr) : null;
-  const balance = report.closingBalance;
+  const comp = compromisosDelMes(report.first);
+  const balance = report.closingBalance - (comp?.total ?? 0);
 
-  let html = `<div class="value-line"><span>Saldo al corte</span><span style="color:var(--balance)">${M(balance)}</span></div>`;
+  let html = `<div class="value-line"><span>Saldo al corte</span><span style="color:var(--balance)">${M(report.closingBalance)}</span></div>`;
+  if(comp?.tarjetas) html += `<div class="value-line"><span>Menos tarjetas por pagar</span><span style="color:var(--expense)">− ${M(comp.tarjetas)}</span></div>`;
+  if(comp?.fijos) html += `<div class="value-line"><span>Menos gastos fijos por pagar</span><span style="color:var(--expense)">− ${M(comp.fijos)}</span></div>`;
+  if(comp?.total) html += `<div class="value-line strong"><span>Te queda de verdad</span><span style="color:var(--balance)">${M(balance)}</span></div>`;
   if(payday && payday > backup.cutoff && daily!=null){
     const p = paydayProjection(backup.cutoff, payday, balance, daily);
     html += `<div class="value-line"><span>Días completos hasta el cobro</span><span>${p.days}</span></div>`;
