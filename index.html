@@ -540,7 +540,11 @@ const itemsValidos = items => Array.isArray(items)
 function modeloTablero(fila, mes, origen){
   if(fila?.datos?.version !== 1 || !Array.isArray(fila.datos.meses)) return null;
   const meses = fila.datos.meses.filter(m => m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m.mes));
-  const items = itemsValidos(meses.find(m => m.mes === mes)?.items);
+  // Si Gastos Fijos ya manda la tabla de suscripciones, se muestran en el panel
+  // de Lemon y no se repiten acá (eran estimados con otro dólar).
+  const sinSubs = origen === 'gastos_fijos' && Array.isArray(fila.datos.suscripciones);
+  const validos = lista => itemsValidos(lista).filter(i => !(sinSubs && i.tipo === 'suscripcion'));
+  const items = validos(meses.find(m => m.mes === mes)?.items);
   const pendientes = origen === 'tarjetas' ? itemsValidos(fila.datos.ultimos) : items;
   const pendientesSinPagar = pendientes.filter(item => item.pagado !== true);
   return {
@@ -550,7 +554,7 @@ function modeloTablero(fila, mes, origen){
     confirmado: totalItems(pendientesSinPagar.filter(item => item.estimado !== true)),
     estimado: totalItems(pendientesSinPagar.filter(item => item.estimado === true)),
     futuros: meses.filter(m => m.mes > mes).sort((a,b) => a.mes.localeCompare(b.mes)).slice(0,3)
-      .map(m => ({mes:m.mes, total:totalItems(itemsValidos(m.items))})),
+      .map(m => ({mes:m.mes, total:totalItems(validos(m.items))})),
   };
 }
 
