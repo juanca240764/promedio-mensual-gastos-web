@@ -103,6 +103,15 @@
   .p-color .section-title,.p-color .muted,.p-color summary,.p-color .jcdc-totales .pagado,.p-color .jcdc-totales .estimado{color:#fff !important;}
   .p-color .jcdc-items li{border-bottom-color:rgba(255,255,255,.25);}
   .p-color .jcdc-monto{cursor:pointer;}
+  .p-lemon{--c1:#7C3AED;--c2:#4C1D95;--c3:#F5B82E;cursor:pointer;}
+  .lemon-tabla{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:10px;font-variant-numeric:tabular-nums;}
+  .lemon-tabla th{text-align:left;font-weight:600;opacity:.85;padding:6px 8px;border-bottom:1.5px solid rgba(255,255,255,.35);}
+  .lemon-tabla td{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.18);}
+  .lemon-tabla .n{text-align:right;white-space:nowrap;}
+  .lemon-tabla tr.prox td{background:rgba(245,184,46,.22);font-weight:700;}
+  .lemon-tabla tr.tot td{font-weight:800;border-bottom:none;border-top:1.5px solid rgba(255,255,255,.35);}
+  .lemon-aviso{background:rgba(245,184,46,.25);border-left:4px solid #F5B82E;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px;}
+  @media (max-width:600px){.lemon-tabla .opc{display:none;}}
   .p-gf{--c1:#A5C96B;--c2:#5F7F2A;--c3:#3E5A16;}
   .p-tj{--c1:#F43F5E;--c2:#9F1239;--c3:#6f0c28;}
 
@@ -196,6 +205,8 @@
   <div id="diario-informes" class="hidden">
   <div class="metrics" id="metrics"></div>
   <div class="muted" style="margin:-6px 0 14px">Los montos arrancan ocultos. Tocá una tarjeta para ver solo esa, o el ojo de arriba para ver todo.</div>
+
+  <section class="panel p-color p-lemon hidden" id="lemon-panel" style="margin-bottom:16px" title="Tocá para ver u ocultar los montos"></section>
 
   <div class="row2">
     <div class="panel">
@@ -588,7 +599,45 @@ function renderTotalesFijos(panel, modelo){
   panel.append(totales);
 }
 
+// Tabla "Cuánto tener en Lemon": suscripciones del mes que sube JCDC Gastos Fijos.
+function renderLemon(){
+  const panel = document.getElementById('lemon-panel');
+  const datos = filasTablero.get('gastos_fijos')?.datos;
+  const subs = Array.isArray(datos?.suscripciones) ? datos.suscripciones.filter(x => x && typeof x.nombre==='string' && Number.isSafeInteger(x.centavos)) : [];
+  if(!subs.length){ panel.classList.add('hidden'); return; }
+  panel.classList.remove('hidden');
+  const K = 'lemon';
+  const usdF = v => 'US$ ' + Number(v).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const dolarF = v => '$ ' + Number(v).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const h = horaArgentina(); const hoyDia = h.getUTCDate();
+  const pendientes = subs.filter(x => !x.pagado);
+  const prox = pendientes.find(x => x.dia >= hoyDia) ?? null;
+  const pagado = subs.filter(x => x.pagado).reduce((t,x)=>t+x.centavos,0);
+  const falta = pendientes.reduce((t,x)=>t+x.centavos,0);
+  const usdTot = subs.reduce((t,x)=>t+(x.usd||0),0);
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let acum = 0;
+  const filas = subs.map(x => {
+    if(!x.pagado) acum += x.centavos;
+    const estado = x.pagado ? `✅ Pagado${x.fecha ? ' el ' + x.fecha.slice(8,10) + '/' + x.fecha.slice(5,7) : ''}` : (x.dia < hoyDia ? '⚠️ Atrasado' : '⏳ Pendiente');
+    const dolar = x.pagado ? (x.dolar ? dolarF(x.dolar) + ' (real)' : '—') : (datos.dolar ? dolarF(datos.dolar) + ' (estimado)' : '—');
+    return `<tr class="${x===prox?'prox':''}"><td class="n" style="text-align:left">${pad2(x.dia)}</td><td>${esc(x.nombre)}</td>`+
+      `<td class="n">${x.usd!=null?usdF(x.usd):'—'}</td><td class="n opc">${dolar}</td>`+
+      `<td class="n">${MC(x.centavos,K)}</td><td>${estado}</td><td class="n opc">${x.pagado?'—':MC(acum,K)}</td></tr>`;
+  }).join('');
+  panel.innerHTML = `<div class="section-title" style="margin:0">💜 Cuánto tener en Lemon este mes</div>`+
+    (prox ? `<div class="lemon-aviso">Próximo cobro: <b>${esc(prox.nombre)}</b> el <b>${pad2(prox.dia)}</b> → tené al menos <b>${MC(prox.centavos,K)}</b> en Lemon. Para cubrir todo lo que falta del mes: <b>${MC(falta,K)}</b>.</div>`
+      : (falta ? '' : `<div class="lemon-aviso">Ya se cobraron todas las suscripciones del mes. 🎉</div>`))+
+    `<table class="lemon-tabla"><thead><tr><th>Día</th><th>Suscripción</th><th class="n">Dólares</th><th class="n opc">Dólar</th><th class="n">Pesos</th><th>Estado</th><th class="n opc">Tener en Lemon</th></tr></thead><tbody>${filas}`+
+    `<tr class="tot"><td></td><td>Pagado</td><td></td><td class="opc"></td><td class="n">${MC(pagado,K)}</td><td></td><td class="opc"></td></tr>`+
+    `<tr class="tot"><td></td><td>Falta pagar</td><td></td><td class="opc"></td><td class="n">${MC(falta,K)}</td><td></td><td class="opc"></td></tr>`+
+    `<tr class="tot"><td></td><td>Total del mes</td><td class="n">${usdF(usdTot)}</td><td class="opc"></td><td class="n">${MC(pagado+falta,K)}</td><td></td><td class="opc"></td></tr></tbody></table>`+
+    `<div class="muted" style="margin-top:8px">Lo pagado es lo que te cobró Lemon de verdad. Lo pendiente está estimado con el dólar de la pestaña Suscripciones de Gastos Fijos${datos.dolar?' ('+dolarF(datos.dolar)+')':''}. Tocá el panel para ver u ocultar los montos.</div>`;
+  panel.onclick = () => alternarTarjeta(K);
+}
+
 function renderTableroJcdc(dia){
+  renderLemon();
   const fecha = dia ?? horaArgentina();
   const mes = `${fecha.getUTCFullYear()}-${pad2(fecha.getUTCMonth()+1)}`;
   for(const origen of fuentesJcdc){
