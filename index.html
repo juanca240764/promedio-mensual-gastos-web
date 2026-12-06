@@ -651,7 +651,7 @@ function renderTableroJcdc(dia){
     }
     const actualizacion = new Date(modelo.actualizado);
     if(Number.isFinite(+actualizacion)){
-      panel.append(elementoTablero('p', `Actualizado ${actualizacion.toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'})}`, 'muted'));
+      panel.append(elementoTablero('p', `Actualizado ${actualizacion.toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires',hour12:false,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}`, 'muted'));
     }
   }
 }
