@@ -94,6 +94,8 @@
   .c-queda{--c1:#22C55E;--c2:#15803D;--c3:#F5B82E;--c4:#FFF3C4;}
   .c-queda.neg{--c1:#EF4444;--c2:#991B1B;--c3:#5f1010;}
   .c-podes{--c1:#14B8A6;--c2:#0F766E;--c3:#F5B82E;--c4:#FFF3C4;}
+  .c-semana{--c1:#EAB308;--c2:#A16207;--c3:#0A3BAF;--c4:#FFF3C4;}
+  .c-semana.neg{--c1:#EF4444;--c2:#991B1B;--c3:#5f1010;}
   .c-promcal{--c1:#6366F1;--c2:#3730A3;--c3:#262072;}
   .c-promdias{--c1:#EC4899;--c2:#9D174D;--c3:#6e1036;}
   /* Paneles de Gastos Fijos (verde claro) y Tarjetas (frambuesa) */
@@ -886,6 +888,24 @@ function renderMonth(){
       const dias = Math.max(0, daysBetween(hoy, backup.payday));
       if(dias > 0) m.insertAdjacentHTML('beforeend', metric('c-podes', '🎯', 'Podés gastar por día', Math.max(0,queda)/dias|0,
         `Te queda de verdad ÷ ${dias} días (de hoy al ${shortDate(new Date(backup.payday.getTime()-86400000))}, cobrás el ${shortDate(backup.payday)})`));
+      // Presupuesto de la semana (domingo a sábado). Se fija con lo que había el
+      // domingo: lo que quedaba ÷ días hasta el cobro × días de la semana.
+      // Cuenta solo los gastos del día a día (no fijos ni transferencias).
+      const inicio = new Date(hoy.getTime() - hoy.getUTCDay()*86400000);
+      const sabado = new Date(inicio.getTime() + 6*86400000);
+      const gastadoSemana = backup.movements.filter(x => x.day >= inicio && x.day <= hoy).reduce((t, x) =>
+        x.income ? (x.isAdjustment ? t - x.cents : t) : (x.isFixed || x.isTransfer ? t : t + x.cents), 0);
+      const diasDesdeDomingo = Math.max(1, daysBetween(inicio, backup.payday));
+      const diasSemana = Math.min(7, diasDesdeDomingo);
+      const porDiaSemana = Math.max(0, queda + gastadoSemana) / diasDesdeDomingo | 0;
+      const presupuesto = porDiaSemana * diasSemana;
+      const resto = presupuesto - gastadoSemana;
+      const finSemana = diasSemana < 7 ? new Date(inicio.getTime() + (diasSemana-1)*86400000) : sabado;
+      const diasQuedan = Math.max(1, daysBetween(hoy, finSemana) + 1);
+      m.insertAdjacentHTML('beforeend', metric(`c-semana${resto<0?' neg':''}`, '🗓️',
+        `Esta semana (${shortDate(inicio)} al ${shortDate(finSemana)})`, resto,
+        `${resto<0?'Te pasaste':'Si no gastás más, te sobra esto el ' + shortDate(finSemana)} · presupuesto ${MC(presupuesto,'c-semana')} (${diasSemana} días × ${MC(porDiaSemana,'c-semana')}) − gastado ${MC(gastadoSemana,'c-semana')}` +
+        (resto>0 ? ` · podés gastar ${MC(resto/diasQuedan|0,'c-semana')} por día lo que queda de la semana` : '')));
     }
   }
   m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Gastaste por día (promedio)', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
