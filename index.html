@@ -88,6 +88,7 @@
   .c-gastos{--c1:#0A3BAF;--c2:#072A80;--c3:#F5B82E;--c4:#FFD873;--c5:#F5B82E;}
   .c-fijosreg{--c1:#F59E0B;--c2:#B45309;--c3:#7c3a06;}
   .c-transf{--c1:#8B5CF6;--c2:#5B21B6;--c3:#3b1580;}
+  .c-ocasional{--c1:#EC4899;--c2:#9D174D;--c3:#5c0d2e;}
   .c-ingresos{--c1:#0EA5E9;--c2:#0369A1;--c3:#024e78;}
   .c-saldo{--c1:#10B981;--c2:#047857;--c3:#035a41;}
   .c-saldo.neg{--c1:#F97316;--c2:#C2410C;--c3:#8a2e08;}
@@ -370,7 +371,8 @@ function readBackup(obj){
     const isFixed = entry.isFixed === true;
     const isTransfer = entry.isTransfer === true;
     const isAdjustment = entry.isAdjustment === true;
-    movements.push({day, cents, income, description, category, isFixed, isTransfer, isAdjustment});
+    const isOccasional = entry.isOccasional === true;
+    movements.push({day, cents, income, description, category, isFixed, isTransfer, isAdjustment, isOccasional});
   });
   movements.sort((a,b)=>a.day-b.day);
   const declaredStart = readDay(obj.startDate);
@@ -398,7 +400,8 @@ function buildReports(backup){
   const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
     incomes = new Map(), incomeAdjustments = new Map(),
     categorySpent = new Map(), fixedCategorySpent = new Map(),
-    categoryReturned = new Map(), inferred = new Map(), transferMovements = new Map();
+    categoryReturned = new Map(), inferred = new Map(), transferMovements = new Map(),
+    fixedByDay = new Map(), occasionalItems = new Map(), categoryItems = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
     // Una transferencia (pagar una tarjeta, mandar a Balanz, etc.) sale de la
@@ -413,7 +416,12 @@ function buildReports(backup){
     }
     const totals = m.income ? incomes : expenses;
     totals.set(dk(m.day), (totals.get(dk(m.day))||0) + m.cents);
-    if(!m.income && !m.isFixed){
+    // Ocasional = compra de una sola vez: baja el saldo y suma en el total del
+    // mes, pero no entra en el gasto del día ni en los promedios.
+    if(!m.income && m.isFixed && !m.isOccasional){
+      fixedByDay.set(dk(m.day), (fixedByDay.get(dk(m.day))||0) + m.cents);
+    }
+    if(!m.income && !m.isFixed && !m.isOccasional){
       variableExpenses.set(dk(m.day), (variableExpenses.get(dk(m.day))||0) + m.cents);
     }
     const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
@@ -438,7 +446,13 @@ function buildReports(backup){
     const cmap = categorySpent.get(month);
     const key = category || 'Sin categoría';
     cmap.set(key, (cmap.get(key)||0) + m.cents);
-    if(m.isFixed){
+    if(!categoryItems.has(month)) categoryItems.set(month, []);
+    categoryItems.get(month).push({day: m.day, description: m.description, cents: m.cents, category: key, isFixed: m.isFixed, isOccasional: m.isOccasional});
+    if(m.isOccasional){
+      if(!occasionalItems.has(month)) occasionalItems.set(month, []);
+      occasionalItems.get(month).push({day: m.day, description: m.description, cents: m.cents, category: key});
+    }
+    if(m.isFixed && !m.isOccasional){
       if(!fixedCategorySpent.has(month)) fixedCategorySpent.set(month, new Map());
       const fmap = fixedCategorySpent.get(month);
       fmap.set(key, (fmap.get(key)||0) + m.cents);
@@ -474,6 +488,16 @@ function buildReports(backup){
 
     const expensesTotal = days.reduce((s,d)=>s+d.expenses,0);
     const variableExpensesTotal = days.reduce((s,d)=>s+d.variableExpenses,0);
+    const fixedTotal = [...fixedByDay.entries()]
+      .filter(([day]) => day >= +first && day <= +last)
+      .reduce((s,[,c])=>s+c, 0);
+    const occItems = (occasionalItems.get(month) || [])
+      .filter(t => t.day >= first && t.day <= last)
+      .sort((a,b) => +a.day - +b.day);
+    const occasionalTotal = occItems.reduce((s,t)=>s+t.cents, 0);
+    const monthItems = (categoryItems.get(month) || [])
+      .filter(t => t.day >= first && t.day <= last)
+      .sort((a,b) => +a.day - +b.day);
     const transfersTotal = [...transfers.entries()]
       .filter(([day]) => day >= +first && day <= +last)
       .reduce((s,[,c])=>s+c, 0);
@@ -495,7 +519,10 @@ function buildReports(backup){
       oneTimeOpening: initialIncome,
       expenses: expensesTotal,
       variableExpenses: variableExpensesTotal,
-      fixedExpenses: expensesTotal - variableExpensesTotal,
+      fixedExpenses: fixedTotal,
+      occasionalExpenses: occasionalTotal,
+      occasionalItems: occItems,
+      items: monthItems,
       transfers: transfersTotal,
       realIncome: incomeTotal - adjustmentTotal,
       incomeAdjustments: adjustmentTotal,
@@ -889,13 +916,13 @@ function renderMonth(){
   {
     // "Gastos del mes" ya incluye adentro a los gastos fijos: no son dos
     // cajas separadas, la de fijos es más chica y está DENTRO de esta.
-    const detalleTotal = report.categories.map(c => `<div class="cat-row"><div class="name">${c.name}${report.fixedCategories.some(f=>f.name===c.name)?' <span style="opacity:.75;font-size:11px">(fijo)</span>':''}</div><div class="amt">${MC(c.cents,'c-gastos')}</div></div>`).join('')
+    const detalleTotal = report.categories.map(c => `<div class="cat-row"><div class="name">${c.name}${report.fixedCategories.some(f=>f.name===c.name)?' <span style="opacity:.75;font-size:11px">(fijo)</span>':''}${report.occasionalItems.some(o=>o.category===c.name)?' <span style="opacity:.75;font-size:11px">(ocasional)</span>':''}</div><div class="amt">${MC(c.cents,'c-gastos')}</div></div>`).join('')
       || '<div class="cat-row"><div class="name">Sin movimientos</div></div>';
     m.insertAdjacentHTML('beforeend', `
       <div class="metric c-gastos" data-key="c-gastos">
         <div class="lbl"><span class="ico">↗️</span><span>Gastos del mes</span></div>
         <div class="val">${MC(report.expenses,'c-gastos')}</div>
-        <div class="note">${report.spendingDays} días con gastos · incluye los fijos de abajo</div>
+        <div class="note">${report.spendingDays} días con gastos · incluye los fijos y los ocasionales de abajo</div>
         <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleTotal}</details>
       </div>`);
   }
@@ -908,6 +935,17 @@ function renderMonth(){
         <div class="note">Marcados como fijos en Control Diario e incluidos en Gastos del mes.</div>
         ${detalle ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver registros de Control Diario</summary>${detalle}</details>` : ''}
         <a class="jcdc-fijos-link" style="color:#fff" href="#jcdc-gastos-fijos">Ver JCDC Gastos Fijos</a>
+      </div>`);
+  }
+  {
+    const detalleO = report.occasionalItems.map(t => `<div class="cat-row"><div class="name">${fullDate(t.day)} · ${t.description||'(sin descripción)'} · ${t.category}</div><div class="amt">${MC(t.cents,'c-ocasional')}</div></div>`).join('')
+      || '<div class="cat-row"><div class="name">Ninguno marcado este mes</div></div>';
+    m.insertAdjacentHTML('beforeend', `
+      <div class="metric c-ocasional" data-key="c-ocasional">
+        <div class="lbl"><span class="ico">🛍️</span><span>Gastos ocasionales del mes</span></div>
+        <div class="val">${report.occasionalExpenses===0?'—':MC(report.occasionalExpenses,'c-ocasional')}</div>
+        <div class="note">Compras de una sola vez · ya incluidas en Gastos del mes y en el saldo · no cuentan en el promedio diario</div>
+        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleO}</details>
       </div>`);
   }
   {
@@ -947,7 +985,7 @@ function renderMonth(){
       const inicio = new Date(hoy.getTime() - hoy.getUTCDay()*86400000);
       const sabado = new Date(inicio.getTime() + 6*86400000);
       const gastadoSemana = backup.movements.filter(x => x.day >= inicio && x.day <= hoy).reduce((t, x) =>
-        x.income ? (x.isAdjustment ? t - x.cents : t) : (x.isFixed || x.isTransfer ? t : t + x.cents), 0);
+        x.income ? (x.isAdjustment ? t - x.cents : t) : (x.isFixed || x.isTransfer || x.isOccasional ? t : t + x.cents), 0);
       const diasDesdeDomingo = Math.max(1, daysBetween(inicio, backup.payday));
       const diasSemana = Math.min(7, diasDesdeDomingo);
       const porDiaSemana = Math.max(0, queda + gastadoSemana) / diasDesdeDomingo | 0;
@@ -961,8 +999,8 @@ function renderMonth(){
         (resto>0 ? ` · podés gastar ${MC(resto/diasQuedan|0,'c-semana')} por día lo que queda de la semana` : '')));
     }
   }
-  m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Gastaste por día (promedio)', report.variableCalendarAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
-  m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Gastaste por día (solo días con gastos)', report.variableSpendingDays===0?null:report.variableSpendingAverage, report.fixedExpenses>0 ? `Sin contar gastos fijos · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
+  m.insertAdjacentHTML('beforeend', metric('c-promcal', '📅', 'Gastaste por día (promedio)', report.variableCalendarAverage, (report.fixedExpenses>0 || report.occasionalExpenses>0) ? `Sin contar fijos ni ocasionales · ${report.noSpendDays} días sin gastos` : `Incluye ${report.noSpendDays} días sin gastos`));
+  m.insertAdjacentHTML('beforeend', metric('c-promdias', '📈', 'Gastaste por día (solo días con gastos)', report.variableSpendingDays===0?null:report.variableSpendingAverage, (report.fixedExpenses>0 || report.occasionalExpenses>0) ? `Sin contar fijos ni ocasionales · ${report.variableSpendingDays} días` : `${report.spendingDays} días con gastos`));
   // Tocar una tarjeta muestra u oculta solo su monto (los desplegables siguen funcionando).
   m.querySelectorAll('.metric').forEach(el => el.addEventListener('click', e => {
     if(e.target.closest('details, a')) return;
@@ -998,10 +1036,14 @@ function renderMonth(){
       const returnedLine = returned > 0
         ? `<div class="returned-line" style="color:var(--balance);font-weight:600;font-size:12px;margin-top:2px">Te bonificaron ${M(returned)} · Gasto neto ${M(cents-returned)}</div>`
         : '';
+      const compras = report.items.filter(i => i.category===name).map(i =>
+        `<div class="cat-row" style="font-size:12px;opacity:.9"><div class="name">${shortDate(i.day)} · ${i.description||'(sin descripción)'}${i.isOccasional?' (ocasional)':i.isFixed?' (fijo)':''}</div><div class="amt">${M(i.cents)}</div></div>`).join('');
       cats.insertAdjacentHTML('beforeend', `
         <div class="cat-row-wrap">
+          <details><summary style="cursor:pointer;list-style:none">
           <div class="cat-row"><div class="name">${name}</div><div class="amt" style="color:var(--expense)">${M(cents)}</div></div>
           <div class="cat-bar"><div style="width:${pct}%"></div></div>
+          </summary>${compras || '<div class="muted" style="font-size:12px">Sin compras</div>'}</details>
           ${returnedLine}
         </div>`);
     }
