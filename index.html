@@ -373,7 +373,9 @@ function readBackup(obj){
     const isTransfer = entry.isTransfer === true;
     const isAdjustment = entry.isAdjustment === true;
     const isOccasional = entry.isOccasional === true;
-    movements.push({day, cents, income, description, category, isFixed, isTransfer, isAdjustment, isOccasional});
+    // Mes elegido a mano en Control Diario (casilla "Es un gasto de…").
+    const mes = typeof entry.mes === 'string' ? readDay(entry.mes + '-01') : null;
+    movements.push({day, cents, income, description, category, isFixed, isTransfer, isAdjustment, isOccasional, mes});
   });
   movements.sort((a,b)=>a.day-b.day);
   const declaredStart = readDay(obj.startDate);
@@ -431,11 +433,21 @@ function periodos(backup){
     const ini = inicio(mesCal(dia));
     return ini!==null && +dia >= ini ? mesCal(dia) : mesCal(dia, -1);
   };
-  return {inicio, mesDe};
+  // Día en que se cuenta: si se eligió otro mes a mano, el borde de ese mes.
+  const diaContable = m => {
+    const e = m.mes ? +m.mes : null;
+    if(e===null || e === mesDe(m.day)) return m.day;
+    const ini = inicio(e);
+    if(ini===null || ini > +backup.cutoff) return m.day;
+    if(+m.day < ini) return new Date(ini);
+    const fin = inicio(mesCal(m.mes, 1));
+    return fin!==null && +m.day >= fin ? addDays(new Date(fin), -1) : m.day;
+  };
+  return {inicio, mesDe, diaContable};
 }
 
 function buildReports(backup){
-  const {inicio, mesDe} = periodos(backup);
+  const {inicio, mesDe, diaContable} = periodos(backup);
   const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
     incomes = new Map(), incomeAdjustments = new Map(),
     categorySpent = new Map(), fixedCategorySpent = new Map(),
@@ -443,27 +455,28 @@ function buildReports(backup){
     fixedByDay = new Map(), occasionalItems = new Map(), categoryItems = new Map();
   const dk = d => +d;
   for(const m of backup.movements){
+    const dia = diaContable(m);
     // Una transferencia (pagar una tarjeta, mandar a Balanz, etc.) sale de la
     // plata disponible pero no es un gasto: no entra en categorias ni en
     // ningun promedio, solo se resta aparte para el saldo.
     if(!m.income && m.isTransfer){
-      transfers.set(dk(m.day), (transfers.get(dk(m.day))||0) + m.cents);
-      const tmonth = mesDe(m.day);
+      transfers.set(dk(dia), (transfers.get(dk(dia))||0) + m.cents);
+      const tmonth = mesDe(dia);
       if(!transferMovements.has(tmonth)) transferMovements.set(tmonth, []);
-      transferMovements.get(tmonth).push({day: m.day, description: m.description, cents: m.cents});
+      transferMovements.get(tmonth).push({day: m.day, dia, description: m.description, cents: m.cents});
       continue;
     }
     const totals = m.income ? incomes : expenses;
-    totals.set(dk(m.day), (totals.get(dk(m.day))||0) + m.cents);
+    totals.set(dk(dia), (totals.get(dk(dia))||0) + m.cents);
     // Ocasional = compra de una sola vez: baja el saldo y suma en el total del
     // mes, pero no entra en el gasto del día ni en los promedios.
     if(!m.income && m.isFixed && !m.isOccasional){
-      fixedByDay.set(dk(m.day), (fixedByDay.get(dk(m.day))||0) + m.cents);
+      fixedByDay.set(dk(dia), (fixedByDay.get(dk(dia))||0) + m.cents);
     }
     if(!m.income && !m.isFixed && !m.isOccasional){
-      variableExpenses.set(dk(m.day), (variableExpenses.get(dk(m.day))||0) + m.cents);
+      variableExpenses.set(dk(dia), (variableExpenses.get(dk(dia))||0) + m.cents);
     }
-    const month = mesDe(m.day);
+    const month = mesDe(dia);
     if(m.income && m.isAdjustment){
       incomeAdjustments.set(month, (incomeAdjustments.get(month)||0) + m.cents);
     }
@@ -486,10 +499,10 @@ function buildReports(backup){
     const key = category || 'Sin categoría';
     cmap.set(key, (cmap.get(key)||0) + m.cents);
     if(!categoryItems.has(month)) categoryItems.set(month, []);
-    categoryItems.get(month).push({day: m.day, description: m.description, cents: m.cents, category: key, isFixed: m.isFixed, isOccasional: m.isOccasional});
+    categoryItems.get(month).push({day: m.day, dia, description: m.description, cents: m.cents, category: key, isFixed: m.isFixed, isOccasional: m.isOccasional});
     if(m.isOccasional){
       if(!occasionalItems.has(month)) occasionalItems.set(month, []);
-      occasionalItems.get(month).push({day: m.day, description: m.description, cents: m.cents, category: key});
+      occasionalItems.get(month).push({day: m.day, dia, description: m.description, cents: m.cents, category: key});
     }
     if(m.isFixed && !m.isOccasional){
       if(!fixedCategorySpent.has(month)) fixedCategorySpent.set(month, new Map());
@@ -532,11 +545,11 @@ function buildReports(backup){
       .filter(([day]) => day >= +first && day <= +last)
       .reduce((s,[,c])=>s+c, 0);
     const occItems = (occasionalItems.get(month) || [])
-      .filter(t => t.day >= first && t.day <= last)
+      .filter(t => t.dia >= first && t.dia <= last)
       .sort((a,b) => +a.day - +b.day);
     const occasionalTotal = occItems.reduce((s,t)=>s+t.cents, 0);
     const monthItems = (categoryItems.get(month) || [])
-      .filter(t => t.day >= first && t.day <= last)
+      .filter(t => t.dia >= first && t.dia <= last)
       .sort((a,b) => +a.day - +b.day);
     const transfersTotal = [...transfers.entries()]
       .filter(([day]) => day >= +first && day <= +last)
@@ -547,7 +560,7 @@ function buildReports(backup){
     const variableSpendingDays = days.filter(d=>d.variableExpenses>0).length;
     const closingBalance = balance + incomeTotal - expensesTotal - transfersTotal;
     const sortedTransferMovements = (transferMovements.get(month) || [])
-      .filter(t => t.day >= first && t.day <= last)
+      .filter(t => t.dia >= first && t.dia <= last)
       .sort((a,b) => +a.day - +b.day);
     const report = {
       days, first, last, month: monthDate,
@@ -615,7 +628,7 @@ function modeloTablero(fila, mes, origen){
   const pendientesSinPagar = items.filter(item => item.pagado !== true);
   return {
     items, total: totalItems(items), totalFijos: totalItems(fijos), totalLemon: totalItems(lemon),
-    fijoPendienteBanco: totalItems(fijos.filter(item => item.pagado !== true && item.estimado !== true)),
+    fijoPendienteBanco: totalItems(fijos.filter(item => item.pagado !== true)),
     actualizado: fila.actualizado,
     pendiente: totalItems(pendientesSinPagar),
     pagado: totalItems(items.filter(item => item.pagado === true)),
@@ -980,7 +993,7 @@ function renderAll(){
 // Saldo que había al terminar un día del mes abierto.
 function saldoAl(report, dia){
   const despues = report.days.filter(d => d.day > dia).reduce((t,d) => t + d.income - d.expenses, 0)
-    - report.transferMovements.filter(t => t.day > dia).reduce((t,x) => t + x.cents, 0);
+    - report.transferMovements.filter(t => t.dia > dia).reduce((t,x) => t + x.cents, 0);
   return report.closingBalance - despues;
 }
 
@@ -1029,9 +1042,18 @@ function renderMonth(){
     const gf = modeloTablero(filasTablero.get('gastos_fijos'), mes, 'gastos_fijos');
     const tj = modeloTablero(filasTablero.get('tarjetas'), mes, 'tarjetas');
     if(gf || tj){
+      // Un gasto fijo cargado también en Control Diario es el mismo pago: se suma una vez.
+      const pagos = (gf?.items ?? []).filter(i => i.tipo !== 'suscripcion' && i.pagado === true).map(i => i.centavos);
+      const repetido = report.items.filter(i => i.isFixed).reduce((t,i) => {
+        const k = pagos.indexOf(i.cents);
+        if(k < 0) return t;
+        pagos.splice(k, 1);
+        return t + i.cents;
+      }, 0);
+      const cd = report.expenses - repetido;
       const f = gf?.totalFijos ?? 0, l = gf?.totalLemon ?? 0, t = tj?.total ?? 0;
-      m.insertAdjacentHTML('beforeend', metric('c-total', '🧮', 'Gasto total del mes', report.expenses + f + l + t,
-        `Control Diario ${MC(report.expenses,'c-total')} + gastos fijos ${MC(f,'c-total')} + Lemon ${MC(l,'c-total')} + tarjetas ${MC(t,'c-total')}`));
+      m.insertAdjacentHTML('beforeend', metric('c-total', '🧮', 'Gasto total del mes', cd + f + l + t,
+        `Control Diario ${MC(cd,'c-total')} + gastos fijos ${MC(f,'c-total')} + Lemon ${MC(l,'c-total')} + tarjetas ${MC(t,'c-total')}`));
     }
   }
   {
