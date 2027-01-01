@@ -997,6 +997,25 @@ function saldoAl(report, dia){
   return report.closingBalance - despues;
 }
 
+function leerNotasOcasionales(){
+  if (!currentUser) return [];
+  try {
+    return validarNotasOcasionales(JSON.parse(localStorage.getItem('jcdc_notas_ocasionales:' + currentUser.id) || '[]'));
+  } catch {
+    return [];
+  }
+}
+
+function validarNotasOcasionales(notas){
+  if (!Array.isArray(notas) || notas.some(nota => !nota ||
+      typeof nota.fecha !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(nota.fecha) ||
+      !readDay(nota.fecha) || typeof nota.descripcion !== 'string' || !nota.descripcion.trim() ||
+      !Number.isSafeInteger(nota.centavos) || nota.centavos <= 0)) {
+    throw new Error('El archivo no tiene el formato de compras informativas.');
+  }
+  return notas;
+}
+
 function renderMonth(){
   const report = verProximo ? mesProximo() : reports[monthIndex];
   renderTableroJcdc(report);
@@ -1076,7 +1095,60 @@ function renderMonth(){
         <div class="val">${report.occasionalExpenses===0?'—':MC(report.occasionalExpenses,'c-ocasional')}</div>
         <div class="note">Compras de una sola vez · ya incluidas en Gastos del mes y en el saldo · no cuentan en el promedio diario</div>
         <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--analysis)">Ver detalle</summary>${detalleO}</details>
+        ${currentUser ? '<div id="ocasionales-informativos"></div>' : ''}
       </div>`);
+  }
+  {
+    const panel = document.getElementById('ocasionales-informativos');
+    if (panel && currentUser) {
+      const usuario = currentUser.id;
+      const notas = leerNotasOcasionales().filter(nota => monthKey(readDay(nota.fecha)) === monthKey(report.month));
+      if (notas.length) {
+        const titulo = document.createElement('strong');
+        titulo.textContent = 'Compras informativas';
+        panel.append(titulo);
+        for (const nota of notas) {
+          const fila = document.createElement('div');
+          fila.className = 'cat-row';
+          const nombre = document.createElement('div');
+          nombre.className = 'name';
+          nombre.textContent = fullDate(readDay(nota.fecha)) + ' · ' + nota.descripcion;
+          const monto = document.createElement('div');
+          monto.className = 'amt';
+          monto.textContent = MC(nota.centavos,'c-ocasional');
+          fila.append(nombre, monto);
+          panel.append(fila);
+        }
+      }
+      const cargar = document.createElement('button');
+      cargar.type = 'button';
+      cargar.textContent = 'Importar compras informativas';
+      const archivo = document.createElement('input');
+      archivo.type = 'file';
+      archivo.accept = '.json';
+      archivo.hidden = true;
+      cargar.addEventListener('click', () => archivo.click());
+      const estado = document.createElement('div');
+      estado.setAttribute('role','status');
+      archivo.addEventListener('change', async () => {
+        if (!archivo.files.length) return;
+        try {
+          const importadas = validarNotasOcasionales(JSON.parse(await archivo.files[0].text()));
+          if (currentUser?.id !== usuario) return;
+          const notasActualizadas = new Map();
+          for (const nota of [...leerNotasOcasionales(), ...importadas]) {
+            notasActualizadas.set(JSON.stringify([nota.fecha, nota.descripcion, nota.centavos]), nota);
+          }
+          localStorage.setItem('jcdc_notas_ocasionales:' + usuario, JSON.stringify([...notasActualizadas.values()]));
+          renderMonth();
+        } catch {
+          estado.textContent = 'No se pudo guardar el archivo de compras informativas en este navegador.';
+        } finally {
+          archivo.value = '';
+        }
+      });
+      panel.append(cargar, archivo, estado);
+    }
   }
   {
     const detalleT = report.transferMovements.map(t => `<div class="cat-row"><div class="name">${fullDate(t.day)} · ${t.description||'(sin descripción)'}</div><div class="amt">${MC(t.cents,'c-transf')}</div></div>`).join('')
