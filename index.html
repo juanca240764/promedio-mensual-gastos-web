@@ -567,21 +567,22 @@ const itemsValidos = items => Array.isArray(items)
 function modeloTablero(fila, mes, origen){
   if(fila?.datos?.version !== 1 || !Array.isArray(fila.datos.meses)) return null;
   const meses = fila.datos.meses.filter(m => m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m.mes));
-  // Si Gastos Fijos ya manda la tabla de suscripciones, se muestran en el panel
-  // de Lemon y no se repiten acá (eran estimados con otro dólar).
-  const sinSubs = origen === 'gastos_fijos' && Array.isArray(fila.datos.suscripciones);
-  const validos = lista => itemsValidos(lista).filter(i => !(sinSubs && i.tipo === 'suscripcion'));
-  const items = validos(meses.find(m => m.mes === mes)?.items);
-  const pendientes = origen === 'tarjetas' ? itemsValidos(fila.datos.ultimos) : items;
-  const pendientesSinPagar = pendientes.filter(item => item.pagado !== true);
+  const gastosFijos = origen === 'gastos_fijos';
+  const todos = itemsValidos(meses.find(m => m.mes === mes)?.items);
+  const items = todos;
+  const lemon = gastosFijos ? items.filter(item => item.tipo === 'suscripcion') : [];
+  const fijos = gastosFijos ? items.filter(item => item.tipo !== 'suscripcion') : items;
+  const pendientesSinPagar = items.filter(item => item.pagado !== true);
   return {
-    items, total: totalItems(items), actualizado: fila.actualizado,
+    items, total: totalItems(items), totalFijos: totalItems(fijos), totalLemon: totalItems(lemon),
+    fijoPendienteBanco: totalItems(fijos.filter(item => item.pagado !== true && item.estimado !== true)),
+    actualizado: fila.actualizado,
     pendiente: totalItems(pendientesSinPagar),
     pagado: totalItems(items.filter(item => item.pagado === true)),
     confirmado: totalItems(pendientesSinPagar.filter(item => item.estimado !== true)),
     estimado: totalItems(pendientesSinPagar.filter(item => item.estimado === true)),
     futuros: meses.filter(m => m.mes > mes).sort((a,b) => a.mes.localeCompare(b.mes)).slice(0,3)
-      .map(m => ({mes:m.mes, total:totalItems(validos(m.items))})),
+      .map(m => ({mes:m.mes, total:totalItems(itemsValidos(m.items))})),
   };
 }
 
@@ -595,11 +596,7 @@ function compromisosDelMes(dia){
   if(`${f.getUTCFullYear()}-${pad2(f.getUTCMonth()+1)}` !== mesHoy) return null;
   const gf = filasTablero.get('gastos_fijos'), tj = filasTablero.get('tarjetas');
   if(!gf && !tj) return null;
-  let fijos = 0;
-  if(gf?.datos?.version === 1 && Array.isArray(gf.datos.meses)){
-    const items = itemsValidos(gf.datos.meses.find(m => m && m.mes === mesHoy)?.items);
-    fijos = totalItems(items.filter(i => i.pagado !== true && i.tipo !== 'suscripcion'));
-  }
+  const fijos = modeloTablero(gf, mesHoy, 'gastos_fijos')?.fijoPendienteBanco ?? 0;
   const tarjetas = tj ? (modeloTablero(tj, mesHoy, 'tarjetas')?.pendiente ?? 0) : 0;
   return {fijos, tarjetas, total: fijos + tarjetas};
 }
@@ -616,10 +613,12 @@ function renderTotalesFijos(panel, modelo){
   montoGf.title = 'Tocá para ver u ocultar';
   montoGf.onclick = () => alternarTarjeta('gastos_fijos');
   panel.append(montoGf);
-  panel.append(elementoTablero('div', 'Total del mes en JCDC Gastos Fijos', 'muted'));
+  panel.append(elementoTablero('div', 'Total del mes · Gastos fijos y suscripciones', 'muted'));
   const totales = elementoTablero('dl', null, 'jcdc-totales');
   for(const [nombre, importe, clase] of [
-    ['Pagado', modelo.pagado, 'pagado'],
+    ['Gastos fijos fuera de Lemon', modelo.totalFijos, null],
+    ['Suscripciones de Lemon', modelo.totalLemon, null],
+    ['Ya pagado en pesos', modelo.pagado, 'pagado'],
     ['Pendiente confirmado', modelo.confirmado, null],
     ['Pendiente estimado', modelo.estimado, 'estimado'],
   ]){
@@ -693,7 +692,7 @@ function renderTableroJcdc(dia){
       montoTj.title = 'Tocá para ver u ocultar';
       montoTj.onclick = () => alternarTarjeta('tarjetas');
       panel.append(montoTj);
-      panel.append(elementoTablero('div', 'Saldo pendiente de los últimos resúmenes', 'muted'));
+      panel.append(elementoTablero('div', 'Pendiente de tarjetas del mes', 'muted'));
     }
     if(modelo.items.length){
       const detalle = elementoTablero('details');
@@ -704,10 +703,11 @@ function renderTableroJcdc(dia){
         : `Detalle del mes · ${MC(modelo.total, origen)}`));
       const lista = elementoTablero('ul', null, 'jcdc-items');
       for(const item of modelo.items){
-        const estado = item.pagado === true ? 'Pagado' : item.estimado ? 'Estimado' : 'Pendiente';
+        const estado = item.pagado === true ? 'Pagado' : (item.fuente || (item.estimado ? 'Estimado' : 'Pendiente'));
         const fecha = readDay(item.fecha);
+        const nombre = item.tipo === 'suscripcion' ? 'Lemon: ' + item.nombre : item.nombre;
         const li = elementoTablero('li');
-        li.append(elementoTablero('span', [item.nombre, fecha && shortDate(fecha), estado].filter(Boolean).join(' · ')));
+        li.append(elementoTablero('span', [nombre, fecha && shortDate(fecha), estado].filter(Boolean).join(' · ')));
         li.append(elementoTablero('strong', MC(item.centavos, origen)));
         lista.append(li);
       }
