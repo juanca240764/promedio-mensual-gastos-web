@@ -658,9 +658,8 @@ function renderTotalesFijos(panel, modelo){
   for(const [nombre, importe, clase] of [
     ['Gastos fijos fuera de Lemon', modelo.totalFijos, null],
     ['Suscripciones de Lemon', modelo.totalLemon, null],
-    ['Ya pagado en pesos', modelo.pagado, 'pagado'],
-    ['Pendiente confirmado', modelo.confirmado, null],
-    ['Pendiente estimado', modelo.estimado, 'estimado'],
+    ['Ya pagado', modelo.pagado, 'pagado'],
+    ['Falta pagar', modelo.pendiente, 'estimado'],
   ]){
     const fila = elementoTablero('div', null, clase);
     fila.append(elementoTablero('dt', nombre), elementoTablero('dd', MC(importe, 'gastos_fijos')));
@@ -1076,7 +1075,14 @@ function renderMonth(){
   const espera = esperandoSueldo(report);
   const mesEspera = monthName(report.month).split(' ')[0].toLowerCase();
   const finMes = new Date(Date.UTC(report.month.getUTCFullYear(), report.month.getUTCMonth()+1, 0));
-  m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰',
+  // Mirando el mes que falta arrancar: de qué mes viene la plata.
+  const abierto = reports[reports.length-1];
+  const mesAnterior = monthName(abierto.month).split(' ')[0].toLowerCase();
+  const cierre = new Date(Date.UTC(abierto.month.getUTCFullYear(), abierto.month.getUTCMonth()+1, 0));
+  if(report.proximo) m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰',
+    `Saldo que viene de ${mesAnterior}`, report.closingBalance,
+    `Al ${shortDate(cierre)}: ${MC(saldoAl(abierto, cierre),'c-saldo')} · Hoy ${shortDate(report.last)}: ${MC(report.closingBalance,'c-saldo')} · Es plata de ${mesAnterior}: hasta que cobres se cuenta en ${mesAnterior}`));
+  else m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰',
     espera ? `Saldo de ${mesEspera}` : `Saldo al ${shortDate(report.last)}`, report.closingBalance,
     espera ? `Al ${shortDate(finMes)}: ${MC(saldoAl(report, finMes),'c-saldo')} · Hoy ${shortDate(report.last)}: ${MC(report.closingBalance,'c-saldo')} · Es plata de ${mesEspera} hasta que cobres`
       : 'Acumulado desde el inicio'));
