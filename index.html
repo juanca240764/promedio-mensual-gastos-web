@@ -977,6 +977,13 @@ function renderAll(){
   renderMonth();
 }
 
+// Saldo que había al terminar un día del mes abierto.
+function saldoAl(report, dia){
+  const despues = report.days.filter(d => d.day > dia).reduce((t,d) => t + d.income - d.expenses, 0)
+    - report.transferMovements.filter(t => t.day > dia).reduce((t,x) => t + x.cents, 0);
+  return report.closingBalance - despues;
+}
+
 function renderMonth(){
   const report = verProximo ? mesProximo() : reports[monthIndex];
   renderTableroJcdc(report);
@@ -1053,7 +1060,14 @@ function renderMonth(){
     ? `Excluye ${MC(report.incomeAdjustments,'c-ingresos')} de ajustes de saldo`
     : report.oneTimeOpening>0 ? 'Incluye la entrada inicial' : 'Entradas registradas';
   m.insertAdjacentHTML('beforeend', metric('c-ingresos', '↙️', 'Ingresos del mes', report.realIncome, incomeNote));
-  m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰', `Saldo al ${shortDate(report.last)}`, report.closingBalance, 'Acumulado desde el inicio'));
+  // El calendario cambió pero falta cobrar: la plata sigue siendo del mes abierto.
+  const espera = esperandoSueldo(report);
+  const mesEspera = monthName(report.month).split(' ')[0].toLowerCase();
+  const finMes = new Date(Date.UTC(report.month.getUTCFullYear(), report.month.getUTCMonth()+1, 0));
+  m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰',
+    espera ? `Saldo de ${mesEspera}` : `Saldo al ${shortDate(report.last)}`, report.closingBalance,
+    espera ? `Al ${shortDate(finMes)}: ${MC(saldoAl(report, finMes),'c-saldo')} · Hoy ${shortDate(report.last)}: ${MC(report.closingBalance,'c-saldo')} · Es plata de ${mesEspera} hasta que cobres`
+      : 'Acumulado desde el inicio'));
   const comp = compromisosDelMes(report);
   if(comp){
     const queda = report.closingBalance - comp.total;
@@ -1061,14 +1075,14 @@ function renderMonth(){
     if(comp.tarjetas) partes.push(`tarjetas ${MC(comp.tarjetas,'c-queda')}`);
     if(comp.fijos) partes.push(`fijos ${MC(comp.fijos,'c-queda')}`);
     m.insertAdjacentHTML('beforeend', metric(`c-queda${queda<0?' neg':''}`, '✅', 'Te queda de verdad', queda,
-      partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : 'No falta pagar nada: es todo tuyo'));
+      partes.length ? `Saldo menos lo que falta pagar: ${partes.join(' + ')}` : (espera ? `De ${mesEspera} no falta pagar nada · Lo que gastes se cuenta en ${mesEspera}` : 'No falta pagar nada: es todo tuyo')));
     if(backup.payday && backup.payday > backup.cutoff){
       // Cuenta desde hoy (incluido) hasta el día anterior al cobro.
       const h = horaArgentina();
       const hoy = new Date(Date.UTC(h.getUTCFullYear(), h.getUTCMonth(), h.getUTCDate()));
       const dias = Math.max(0, daysBetween(hoy, backup.payday));
       if(dias > 0) m.insertAdjacentHTML('beforeend', metric('c-podes', '🎯', 'Podés gastar por día', Math.max(0,queda)/dias|0,
-        `Te queda de verdad ÷ ${dias} días (de hoy al ${shortDate(new Date(backup.payday.getTime()-86400000))}, cobrás el ${shortDate(backup.payday)})`));
+        `Te queda de verdad ÷ ${dias} días (de hoy al ${shortDate(new Date(backup.payday.getTime()-86400000))}, cobrás el ${shortDate(backup.payday)})${espera ? ` · Cuenta como gasto de ${mesEspera}` : ''}`));
       // Presupuesto de la semana (domingo a sábado). Se fija con lo que había el
       // domingo: lo que quedaba ÷ días hasta el cobro × días de la semana.
       // Cuenta solo los gastos del día a día (no fijos ni transferencias).
