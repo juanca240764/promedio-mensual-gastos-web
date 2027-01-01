@@ -1239,7 +1239,8 @@ function renderSimulator(report, autofill){
     // Autocompleta con tu promedio real y la fecha de cobro ya cargada en
     // Control Diario, para no tener que escribir nada. Se puede sobrescribir
     // a mano para probar otro escenario.
-    if(!dailyInput.value && report.variableCalendarAverage>0) dailyInput.value = amountInput(report.variableCalendarAverage);
+    const estimado = backup.dailyBase ?? reports[reports.length-1].variableCalendarAverage; // igual que la compu
+    if(!dailyInput.value && estimado>0) dailyInput.value = amountInput(estimado);
     if(!paydayInput.value && backup.payday) paydayInput.value = backup.payday.toISOString().slice(0,10);
   }
   const daily = parseAmount(dailyInput.value);
@@ -1256,7 +1257,9 @@ function renderSimulator(report, autofill){
     const p = paydayProjection(backup.cutoff, payday, balance, daily);
     html += `<div class="value-line"><span>Días completos hasta el cobro</span><span>${p.days}</span></div>`;
     html += `<div class="value-line"><span>Gastos proyectados</span><span style="color:var(--expense)">${M(p.projectedSpending)}</span></div>`;
-    if(p.dailyAvailable!=null) html += `<div class="value-line"><span>Disponible por día hasta el cobro (ya descontado lo que falta pagar)</span><span style="color:var(--balance)">${M(p.dailyAvailable)}</span></div>`;
+    // La misma cuenta que la tarjeta "Podés gastar por día" y que la compu: cuenta hoy.
+    const diasConHoy = daysBetween(calendarDay(horaArgentina()), payday);
+    if(diasConHoy > 0) html += `<div class="value-line"><span>Podés gastar por día (contando hoy)</span><span style="color:var(--balance)">${M(Math.max(0, balance)/diasConHoy|0)}</span></div>`;
     html += `<div class="divider"></div><div class="value-line strong"><span>Saldo estimado al cobrar</span><span style="color:${p.projectedBalance<0?'var(--warning)':'var(--balance)'}">${M(p.projectedBalance)}</span></div>`;
   } else if(payday && payday <= backup.cutoff){
     html += `<div class="muted">Elegí una fecha de cobro posterior al corte del respaldo.</div>`;
