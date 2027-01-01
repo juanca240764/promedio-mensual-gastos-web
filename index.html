@@ -933,25 +933,56 @@ async function loadData(){
   }
 }
 
+// Mes que ya figura en el calendario pero arranca recién al cargar el sueldo:
+// se puede elegir para ver lo que se viene. No toca el mes abierto.
+let verProximo = false;
+function mesProximo(){
+  const ultimo = reports[reports.length-1];
+  const hoy = calendarDay(horaArgentina());
+  return {
+    proximo: true, days: [], first: hoy, last: hoy,
+    month: new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth())),
+    categories: [], fixedCategories: [], transferMovements: [], occasionalItems: [], items: [],
+    inferredCount: 0, carriedBalance: ultimo.closingBalance, oneTimeOpening: 0,
+    expenses: 0, variableExpenses: 0, fixedExpenses: 0, occasionalExpenses: 0, transfers: 0,
+    realIncome: 0, incomeAdjustments: 0, spendingDays: 0, variableSpendingDays: 0, noSpendDays: 0,
+    closingBalance: ultimo.closingBalance, calendarAverage: 0, spendingAverage: 0,
+    variableCalendarAverage: 0, variableSpendingAverage: 0, daysAbove: () => 0,
+  };
+}
+
 function renderAll(){
   const sel = document.getElementById('monthSel');
   sel.innerHTML = '';
+  const hayProximo = esperandoSueldo(reports[reports.length-1]);
+  if(!hayProximo) verProximo = false;
+  if(hayProximo){
+    const opt = document.createElement('option');
+    opt.value = 'proximo'; opt.textContent = monthName(horaArgentina()) + ' (sin arrancar)';
+    if(verProximo) opt.selected = true;
+    sel.appendChild(opt);
+  }
   for(let i = reports.length-1; i>=0; i--){
     const opt = document.createElement('option');
     opt.value = i; opt.textContent = monthName(reports[i].month);
-    if(i===monthIndex) opt.selected = true;
+    if(!verProximo && i===monthIndex) opt.selected = true;
     sel.appendChild(opt);
   }
-  sel.onchange = () => { monthIndex = +sel.value; renderMonth(); };
+  sel.onchange = () => {
+    verProximo = sel.value === 'proximo';
+    monthIndex = verProximo ? reports.length-1 : +sel.value;
+    renderMonth();
+  };
   renderMonth();
 }
 
 function renderMonth(){
-  const report = reports[monthIndex];
+  const report = verProximo ? mesProximo() : reports[monthIndex];
   renderTableroJcdc(report);
   document.getElementById('monthTitle').textContent = monthName(report.month);
-  document.getElementById('monthSub').textContent =
-    `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días` +
+  document.getElementById('monthSub').textContent = report.proximo
+    ? 'Todavía no arrancó: empieza cuando cargues el sueldo. Lo que gastes antes va al mes anterior.'
+    : `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días` +
     (esperandoSueldo(report) ? ' · sigue abierto hasta que cargues el sueldo' : '');
 
   const m = document.getElementById('metrics');
@@ -963,6 +994,14 @@ function renderMonth(){
       <div class="val">${cents===null?'—':MC(cents, clase.split(' ')[0])}</div>
       <div class="note">${note}</div>
     </div>`;
+  if(report.proximo){
+    const mes = claveMes(report.month);
+    const fijos = modeloTablero(filasTablero.get('gastos_fijos'), mes, 'gastos_fijos');
+    const tarjetas = modeloTablero(filasTablero.get('tarjetas'), mes, 'tarjetas')?.pendiente ?? 0;
+    const falta = fijos ? totalItems(fijos.items.filter(i => i.tipo !== 'suscripcion' && i.pagado !== true)) : 0;
+    m.insertAdjacentHTML('beforeend', metric('c-semana', '💵', 'Para pagar con el sueldo', falta + tarjetas,
+      `Gastos fijos ${MC(falta,'c-semana')} + tarjetas ${MC(tarjetas,'c-semana')} · sin contar las suscripciones de Lemon`));
+  }
   {
     // "Gastos del mes" ya incluye adentro a los gastos fijos: no son dos
     // cajas separadas, la de fijos es más chica y está DENTRO de esta.
