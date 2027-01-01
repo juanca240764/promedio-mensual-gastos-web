@@ -694,7 +694,7 @@ function renderLemon(){
       `<td class="n">${x.usd!=null?usdF(x.usd):'—'}</td><td class="n opc">${dolar}</td>`+
       `<td class="n">${MC(x.centavos,K)}</td><td>${estado}</td><td class="n opc">${x.pagado?'—':MC(acum,K)}</td></tr>`;
   }).join('');
-  panel.innerHTML = `<div class="section-title" style="margin:0">💜 Cuánto tener en Lemon este mes</div>`+
+  panel.innerHTML = `<div class="section-title" style="margin:0">💜 Cuánto tener en Lemon · ${monthName(h)}</div>`+
     (prox ? `<div class="lemon-aviso">Próximo cobro: <b>${esc(prox.nombre)}</b> el <b>${pad2(prox.dia)}</b> → tené al menos <b>${MC(prox.centavos,K)}</b> en Lemon. Para cubrir todo lo que falta del mes: <b>${MC(falta,K)}</b>.</div>`
       : (falta ? '' : `<div class="lemon-aviso">Ya se cobraron todas las suscripciones del mes. 🎉</div>`))+
     `<table class="lemon-tabla"><thead><tr><th>Día</th><th>Suscripción</th><th class="n">Dólares</th><th class="n opc">Dólar</th><th class="n">Pesos</th><th>Estado</th><th class="n opc">Tener en Lemon</th></tr></thead><tbody>${filas}`+
@@ -712,12 +712,11 @@ function esperandoSueldo(report){
 }
 function renderTableroJcdc(report){
   renderLemon();
-  // Mientras se espera el sueldo, estos paneles muestran lo que se viene.
-  const espera = esperandoSueldo(report);
-  const fecha = report && !espera ? report.month : horaArgentina();
+  // Siempre el mes que se está mirando: en diciembre, lo que se pagó en diciembre.
+  const fecha = report ? report.month : horaArgentina();
   const mes = claveMes(fecha);
-  document.getElementById('titulo-gastos-fijos').textContent = `Gastos Fijos · ${monthName(fecha)}${espera ? ' · para cuando cobres' : ''}`;
-  document.getElementById('titulo-tarjetas').textContent = `Tarjetas · ${monthName(fecha)}${espera ? ' · para cuando cobres' : ''}`;
+  document.getElementById('titulo-gastos-fijos').textContent = `Gastos Fijos · ${monthName(fecha)}`;
+  document.getElementById('titulo-tarjetas').textContent = `Tarjetas · ${monthName(fecha)}`;
   for(const origen of fuentesJcdc){
     const panel = document.getElementById(`tablero-${origen}`);
     const mismoMes = panel.dataset.mes === mes;
@@ -736,11 +735,13 @@ function renderTableroJcdc(report){
     if(esGastoFijo){
       renderTotalesFijos(panel, modelo);
     } else {
-      const montoTj = elementoTablero('strong', MC(modelo.pendiente, 'tarjetas'), 'jcdc-monto');
+      const montoTj = elementoTablero('strong', MC(modelo.total, 'tarjetas'), 'jcdc-monto');
       montoTj.title = 'Tocá para ver u ocultar';
       montoTj.onclick = () => alternarTarjeta('tarjetas');
       panel.append(montoTj);
-      panel.append(elementoTablero('div', 'Pendiente de tarjetas del mes', 'muted'));
+      panel.append(elementoTablero('div', !modelo.items.length ? 'Sin tarjetas en este mes'
+        : modelo.pendiente > 0 && reports.includes(report) && report !== reports[reports.length-1] ? 'Total del mes'
+        : modelo.pendiente > 0 ? `Total del mes · falta pagar ${MC(modelo.pendiente, 'tarjetas')}` : 'Total del mes · todo pagado ✅', 'muted'));
     }
     if(modelo.items.length){
       const detalle = elementoTablero('details');
@@ -792,7 +793,7 @@ async function cargarTableroJcdc(){
     cuentaTablero = uid;
     filasTablero = new Map();
     estadoTablero = 'cargando';
-    renderTableroJcdc(reports[monthIndex]);
+    renderTableroJcdc(verProximo && reports.length ? mesProximo() : reports[monthIndex]);
   }
   const solicitud = ++solicitudTablero;
   if(!uid) return;
