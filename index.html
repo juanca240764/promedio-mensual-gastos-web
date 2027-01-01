@@ -396,7 +396,45 @@ function readBackup(obj){
   };
 }
 
+// El mes de Juan va de cobro a cobro: arranca el día en que se carga el sueldo
+// y sigue abierto hasta el próximo, aunque el calendario ya haya cambiado.
+// Cada gasto conserva su fecha real; lo que cambia es a qué mes pertenece.
+function esSueldo(m){
+  if(!m.income || m.isAdjustment) return false;
+  const t = normal(m.description);
+  return /\b(sueldo|haberes)\b/.test(t) &&
+    !/\b(aguinaldo|sac|adelanto|anticipo|ajuste|diferencia|dif|retroactivo|devolucion)\b/.test(t);
+}
+function periodos(backup){
+  const mesCal = (d, mas=0) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth()+mas);
+  const cobros = new Map();
+  for(const m of backup.movements){
+    if(!esSueldo(m)) continue;
+    const dia = m.day.getUTCDate();
+    // Cobrado a fin de mes (25 en adelante) es el sueldo del mes siguiente.
+    if(dia > 15 && dia < 25) continue;
+    const mes = mesCal(m.day, dia >= 25 ? 1 : 0);
+    if(!cobros.has(mes)) cobros.set(mes, +m.day);
+  }
+  const primero = cobros.size ? Math.min(...cobros.keys()) : null;
+  // Cuándo arranca un mes (null = todavía no arrancó porque falta el sueldo).
+  // Si al día 16 no se cargó ninguno, arranca el 1 para no juntar dos meses.
+  const inicio = mes => {
+    if(cobros.has(mes)) return cobros.get(mes);
+    if(primero===null || mes < primero) return mes;
+    return +backup.cutoff >= mes + 15*86400000 ? mes : null;
+  };
+  const mesDe = dia => {
+    const sig = inicio(mesCal(dia, 1));
+    if(sig!==null && +dia >= sig) return mesCal(dia, 1);
+    const ini = inicio(mesCal(dia));
+    return ini!==null && +dia >= ini ? mesCal(dia) : mesCal(dia, -1);
+  };
+  return {inicio, mesDe};
+}
+
 function buildReports(backup){
+  const {inicio, mesDe} = periodos(backup);
   const expenses = new Map(), variableExpenses = new Map(), transfers = new Map(),
     incomes = new Map(), incomeAdjustments = new Map(),
     categorySpent = new Map(), fixedCategorySpent = new Map(),
@@ -409,7 +447,7 @@ function buildReports(backup){
     // ningun promedio, solo se resta aparte para el saldo.
     if(!m.income && m.isTransfer){
       transfers.set(dk(m.day), (transfers.get(dk(m.day))||0) + m.cents);
-      const tmonth = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
+      const tmonth = mesDe(m.day);
       if(!transferMovements.has(tmonth)) transferMovements.set(tmonth, []);
       transferMovements.get(tmonth).push({day: m.day, description: m.description, cents: m.cents});
       continue;
@@ -424,7 +462,7 @@ function buildReports(backup){
     if(!m.income && !m.isFixed && !m.isOccasional){
       variableExpenses.set(dk(m.day), (variableExpenses.get(dk(m.day))||0) + m.cents);
     }
-    const month = Date.UTC(m.day.getUTCFullYear(), m.day.getUTCMonth());
+    const month = mesDe(m.day);
     if(m.income && m.isAdjustment){
       incomeAdjustments.set(month, (incomeAdjustments.get(month)||0) + m.cents);
     }
@@ -461,13 +499,14 @@ function buildReports(backup){
 
   let balance = 0;
   const reports = [];
-  let month = Date.UTC(backup.start.getUTCFullYear(), backup.start.getUTCMonth());
-  const cutoffMonth = Date.UTC(backup.cutoff.getUTCFullYear(), backup.cutoff.getUTCMonth());
+  let month = mesDe(backup.start);
+  const cutoffMonth = mesDe(backup.cutoff);
   while(month <= cutoffMonth){
     const monthDate = new Date(month);
-    const first = monthDate < backup.start ? backup.start : monthDate;
-    const endOfMonth = new Date(Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth()+1, 0));
-    const last = endOfMonth > backup.cutoff ? backup.cutoff : endOfMonth;
+    const nextMonth = Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth()+1);
+    const first = new Date(Math.max(inicio(month) ?? month, +backup.start));
+    const nextStart = inicio(nextMonth);
+    const last = nextStart===null || nextStart > +backup.cutoff ? backup.cutoff : addDays(new Date(nextStart), -1);
     const days = [];
     for(let day = first; day <= last; day = addDays(day,1)){
       days.push({day, expenses: expenses.get(+day)||0, income: incomes.get(+day)||0,
@@ -510,7 +549,7 @@ function buildReports(backup){
       .filter(t => t.day >= first && t.day <= last)
       .sort((a,b) => +a.day - +b.day);
     const report = {
-      days, first, last,
+      days, first, last, month: monthDate,
       categories: sortedCategories,
       fixedCategories: sortedFixedCategories,
       transferMovements: sortedTransferMovements,
@@ -589,11 +628,11 @@ function modeloTablero(fila, mes, origen){
 // Lo que todavía falta pagar desde el banco en el mes: gastos fijos sin pagar
 // (sin las suscripciones de Lemon, que ya salieron al transferir a Lemon) más
 // el saldo pendiente de las tarjetas. Solo para el mes en curso.
-function compromisosDelMes(dia){
-  const hoy = horaArgentina();
-  const mesHoy = `${hoy.getUTCFullYear()}-${pad2(hoy.getUTCMonth()+1)}`;
-  const f = dia ?? hoy;
-  if(`${f.getUTCFullYear()}-${pad2(f.getUTCMonth()+1)}` !== mesHoy) return null;
+// El mes en curso es el que todavía no cerró: antes de cobrar no resta lo que
+// se va a pagar con el sueldo nuevo.
+function compromisosDelMes(report){
+  if(report !== reports[reports.length-1]) return null;
+  const mesHoy = claveMes(report.month);
   const gf = filasTablero.get('gastos_fijos'), tj = filasTablero.get('tarjetas');
   if(!gf && !tj) return null;
   const fijos = modeloTablero(gf, mesHoy, 'gastos_fijos')?.fijoPendienteBanco ?? 0;
@@ -666,10 +705,19 @@ function renderLemon(){
   panel.onclick = () => alternarTarjeta(K);
 }
 
-function renderTableroJcdc(dia){
+const claveMes = f => `${f.getUTCFullYear()}-${pad2(f.getUTCMonth()+1)}`;
+// true si el calendario ya pasó al mes siguiente pero falta cargar el sueldo.
+function esperandoSueldo(report){
+  return !!report && report === reports[reports.length-1] && claveMes(horaArgentina()) > claveMes(report.month);
+}
+function renderTableroJcdc(report){
   renderLemon();
-  const fecha = dia ?? horaArgentina();
-  const mes = `${fecha.getUTCFullYear()}-${pad2(fecha.getUTCMonth()+1)}`;
+  // Mientras se espera el sueldo, estos paneles muestran lo que se viene.
+  const espera = esperandoSueldo(report);
+  const fecha = report && !espera ? report.month : horaArgentina();
+  const mes = claveMes(fecha);
+  document.getElementById('titulo-gastos-fijos').textContent = `Gastos Fijos · ${monthName(fecha)}${espera ? ' · para cuando cobres' : ''}`;
+  document.getElementById('titulo-tarjetas').textContent = `Tarjetas · ${monthName(fecha)}${espera ? ' · para cuando cobres' : ''}`;
   for(const origen of fuentesJcdc){
     const panel = document.getElementById(`tablero-${origen}`);
     const mismoMes = panel.dataset.mes === mes;
@@ -744,7 +792,7 @@ async function cargarTableroJcdc(){
     cuentaTablero = uid;
     filasTablero = new Map();
     estadoTablero = 'cargando';
-    renderTableroJcdc(reports[monthIndex]?.first);
+    renderTableroJcdc(reports[monthIndex]);
   }
   const solicitud = ++solicitudTablero;
   if(!uid) return;
@@ -846,7 +894,8 @@ async function loadData(){
   }
   void cargarTableroJcdc();
   const solicitud = ++diarioSolicitud;
-  const mesAnterior = reports[monthIndex]?.first;
+  const mesAnterior = reports[monthIndex]?.month;
+  const enElUltimo = monthIndex === reports.length - 1;
   try{
     const obj = await fetchEstado(uid);
     if(solicitud !== diarioSolicitud || currentUser?.id !== uid) return;
@@ -869,7 +918,7 @@ async function loadData(){
     }
     backup = nuevoRespaldo;
     reports = informesNuevos;
-    const anterior = reports.findIndex(r => +r.first === +mesAnterior);
+    const anterior = enElUltimo ? -1 : reports.findIndex(r => +r.month === +mesAnterior);
     monthIndex = anterior >= 0 ? anterior : reports.length - 1;
     estado.classList.add('hidden');
     informes.classList.remove('hidden');
@@ -889,7 +938,7 @@ function renderAll(){
   sel.innerHTML = '';
   for(let i = reports.length-1; i>=0; i--){
     const opt = document.createElement('option');
-    opt.value = i; opt.textContent = monthName(reports[i].first);
+    opt.value = i; opt.textContent = monthName(reports[i].month);
     if(i===monthIndex) opt.selected = true;
     sel.appendChild(opt);
   }
@@ -899,10 +948,11 @@ function renderAll(){
 
 function renderMonth(){
   const report = reports[monthIndex];
-  renderTableroJcdc(report.first);
-  document.getElementById('monthTitle').textContent = monthName(report.first);
+  renderTableroJcdc(report);
+  document.getElementById('monthTitle').textContent = monthName(report.month);
   document.getElementById('monthSub').textContent =
-    `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días de calendario`;
+    `${shortDate(report.first)} al ${shortDate(report.last)} · ${report.days.length} días` +
+    (esperandoSueldo(report) ? ' · sigue abierto hasta que cargues el sueldo' : '');
 
   const m = document.getElementById('metrics');
   m.innerHTML = '';
@@ -964,7 +1014,7 @@ function renderMonth(){
     : report.oneTimeOpening>0 ? 'Incluye la entrada inicial' : 'Entradas registradas';
   m.insertAdjacentHTML('beforeend', metric('c-ingresos', '↙️', 'Ingresos del mes', report.realIncome, incomeNote));
   m.insertAdjacentHTML('beforeend', metric(`c-saldo${report.closingBalance<0?' neg':''}`, '💰', `Saldo al ${shortDate(report.last)}`, report.closingBalance, 'Acumulado desde el inicio'));
-  const comp = compromisosDelMes(report.first);
+  const comp = compromisosDelMes(report);
   if(comp){
     const queda = report.closingBalance - comp.total;
     const partes = [];
@@ -1062,7 +1112,7 @@ function renderHeadline(report){
   const el = document.getElementById('headline');
   const idx = reports.indexOf(report);
   const prev = idx > 0 ? reports[idx-1] : null;
-  if(!prev || report.days.length<3){
+  if(!prev || report.days.length<3 || report.days.length>prev.days.length){
     el.className = 'hidden';
     el.innerHTML = '';
     return;
@@ -1123,7 +1173,7 @@ function renderSimulator(report, autofill){
   const daily = parseAmount(dailyInput.value);
   const payStr = paydayInput.value; // yyyy-mm-dd
   const payday = payStr ? readDay(payStr) : null;
-  const comp = compromisosDelMes(report.first);
+  const comp = compromisosDelMes(report);
   const balance = report.closingBalance - (comp?.total ?? 0);
 
   let html = `<div class="value-line"><span>Saldo al corte</span><span style="color:var(--balance)">${M(report.closingBalance)}</span></div>`;
